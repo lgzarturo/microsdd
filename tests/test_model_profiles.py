@@ -1,4 +1,4 @@
-"""Perfiles de modelo: config.json como fuente de verdad (MicroSDD 1.6.1)."""
+"""Perfiles de modelo: config.json como fuente de verdad (MicroSDD 1.7.0)."""
 from __future__ import annotations
 
 import contextlib
@@ -194,9 +194,9 @@ class InstallerRuntimeTests(unittest.TestCase):
 
 class VersionBumpTests(unittest.TestCase):
     def test_version_is_1_6_1(self):
-        self.assertEqual(sdd.__version__, '1.6.1')
+        self.assertEqual(sdd.__version__, '1.7.0')
         pyproject = (REPO / 'pyproject.toml').read_text(encoding='utf-8')
-        self.assertIn('version = "1.6.1"', pyproject)
+        self.assertIn('version = "1.7.0"', pyproject)
 
 
 if __name__ == '__main__':
