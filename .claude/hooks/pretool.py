@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Guardia de herramientas nativas Claude Code (best effort, NO sandbox)."""
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shlex
 import sys
-from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 
@@ -28,6 +28,7 @@ LAUNCHERS = (
 )
 HARNESS_EDITABLE = (
     '.microharness/sdd.py',
+    '.microharness/paths.py',
     '.microharness/python.sh',
     '.microharness/python.ps1',
     '.microharness/python.cmd',
@@ -97,22 +98,42 @@ DEFAULT_ODD_REWRITE_PERCENT = 80
 RDD_RUNTIME_NAME = 'rdd_runtime.json'
 
 
-def load_harness_config(cwd: str | None) -> dict:
-    path = Path(cwd or '.').resolve() / '.microharness' / 'config.json'
-    cfg = {
+MSG_INVALID_CONFIG = (
+    'Configuración de arnés inválida: .microharness/config.json existe pero no es un JSON objeto '
+    'válido; corrige el archivo (humano) antes de continuar.'
+)
+MSG_MISSING_MEMORY = 'Memoria inexistente; no se puede autorizar edición sin .microharness/memory.json.'
+MSG_INVALID_RECEIPT = (
+    'Recibo RDD ausente o inválido; reaprueba la spec para regenerar el recibo '
+    '(sin fallback al alcance de la spec).'
+)
+MSG_BAD_RECEIPT_DIGEST = (
+    'Digest del recibo RDD inválido; la memoria no coincide con el payload del recibo. '
+    'Reaprueba la spec.'
+)
+
+
+def _default_harness_config() -> dict:
+    return {
         'agent_may_approve': True,
         'rdd_max_files': DEFAULT_RDD_MAX_FILES,
         'rdd_max_lines': DEFAULT_RDD_MAX_LINES,
         'odd_rewrite_percent': DEFAULT_ODD_REWRITE_PERCENT,
     }
+
+
+def load_harness_config(cwd: str | None) -> dict:
+    """Carga config; si el archivo existe y es inválido, lanza ValueError (fail-closed)."""
+    path = Path(cwd or '.').resolve() / '.microharness' / 'config.json'
+    cfg = _default_harness_config()
     if not path.is_file():
         return cfg
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError, TypeError):
-        return cfg
+    except (OSError, ValueError, TypeError) as err:
+        raise ValueError(MSG_INVALID_CONFIG) from err
     if not isinstance(data, dict):
-        return cfg
+        raise ValueError(MSG_INVALID_CONFIG)
     if isinstance(data.get('agent_may_approve'), bool):
         cfg['agent_may_approve'] = data['agent_may_approve']
     for key, lo, hi in (
@@ -127,7 +148,54 @@ def load_harness_config(cwd: str | None) -> dict:
 
 
 def agent_may_approve(cwd: str | None) -> bool:
-    return bool(load_harness_config(cwd).get('agent_may_approve', True))
+    try:
+        return bool(load_harness_config(cwd).get('agent_may_approve', True))
+    except ValueError:
+        return False
+
+
+def _load_paths_mod():
+    root = Path(__file__).resolve().parents[2]
+    path = root / '.microharness' / 'paths.py'
+    spec = importlib.util.spec_from_file_location('_microsdd_paths_hook', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_paths = _load_paths_mod()
+
+
+def receipt_payload_digest(receipt: dict) -> str:
+    payload = {
+        'allowed_paths': list(receipt.get('allowed_paths') or []),
+        'files': receipt.get('files') if isinstance(receipt.get('files'), dict) else {},
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode('utf-8')
+    ).hexdigest()
+
+
+def receipt_valid(receipt: object) -> tuple[bool, str | None]:
+    """Valida forma y digest del recibo RDD. (ok, motivo_si_falla)."""
+    if not isinstance(receipt, dict):
+        return False, MSG_INVALID_RECEIPT
+    paths = receipt.get('allowed_paths')
+    if not isinstance(paths, list) or not paths:
+        return False, MSG_INVALID_RECEIPT
+    if not all(isinstance(p, str) and p for p in paths):
+        return False, MSG_INVALID_RECEIPT
+    files = receipt.get('files')
+    if not isinstance(files, dict):
+        return False, MSG_INVALID_RECEIPT
+    digest = receipt.get('digest')
+    if not isinstance(digest, str) or len(digest) != 64:
+        return False, MSG_BAD_RECEIPT_DIGEST
+    if digest != receipt_payload_digest(receipt):
+        return False, MSG_BAD_RECEIPT_DIGEST
+    return True, None
 
 
 def count_lines(text: str | None) -> int:
@@ -237,16 +305,10 @@ def changed_files_vs_receipt(root: Path, receipt: dict) -> int:
 def path_in_patterns(rel: str, patterns: list, casefold: bool | None = None) -> bool:
     if casefold is None:
         casefold = paths_casefold()
-    rel_n = path_key(rel, casefold)
-    for p in patterns:
-        if not isinstance(p, str):
-            continue
-        p_n = path_key(p, casefold)
-        if fnmatchcase(rel_n, p_n):
-            return True
-        if p_n.endswith('/**') and rel_n.startswith(p_n[:-3] + '/'):
-            return True
-    return False
+    try:
+        return _paths.path_allowed(rel, list(patterns), case_insensitive=bool(casefold))
+    except ValueError:
+        return False
 
 
 def receipt_baseline_lookup(baseline: dict, rel: str) -> str | None:
@@ -663,9 +725,7 @@ def check_shell(cmd: str, cwd: str | None = None, agent: str = '') -> str | None
     cmd = normalize_shell_cmd(cmd)
     segments = split_segments(cmd)
     if segments is None:
-        if PROTECTED_RE.search(cmd) or TOGGLE_RE.search(cmd) or SETTINGS_RE.search(cmd):
-            return msg_unparseable()
-        return None
+        return msg_unparseable()
     reasons = []
     for seg in segments:
         reason = guard_segment(seg, cwd, agent)
@@ -734,7 +794,10 @@ def run(event: dict) -> str | None:
             return rel_err
         assert rel is not None
         low = rel.lower()
-        cfg = load_harness_config(event.get('cwd'))
+        try:
+            cfg = load_harness_config(event.get('cwd'))
+        except ValueError as err:
+            return str(err)
         # ODD: Write sobre existente, o Edit/MultiEdit que cubre ≥ odd_rewrite_percent del disco.
         if agent == 'implementador':
             if tool == 'Write' and target.exists() and target.is_file():
@@ -776,41 +839,39 @@ def run(event: dict) -> str | None:
                 return 'Se requiere exactamente una spec activa en proceso.'
             slug = active[0]['id']
             memory_file = root / '.microharness/memory.json'
-            receipt = None
-            if memory_file.exists():
-                try:
-                    memory = json.loads(memory_file.read_text(encoding='utf-8'))
-                    task = memory['tasks'][slug]
-                    if not task.get('approvals', {}).get('spec'):
-                        return 'Especificación sin aprobación registrada.'
-                    sealed = task.get('sealed_tests', {})
-                    sealed_hit = rel in sealed or (
-                        paths_casefold() and any(isinstance(k, str) and k.casefold() == rel.casefold()
-                                                 for k in sealed))
-                    if sealed_hit:
-                        return 'El test está sellado; pide aprobación humana para resellarlo.'
-                    receipt = task.get('receipt')
-                except (OSError, ValueError, KeyError):
-                    return 'Memoria inválida; no se puede autorizar edición.'
-            if isinstance(receipt, dict) and isinstance(receipt.get('allowed_paths'), list) and receipt['allowed_paths']:
-                if not path_in_patterns(rel, receipt['allowed_paths']):
-                    return msg_outside_receipt(rel)
-                baseline = receipt.get('files') if isinstance(receipt.get('files'), dict) else {}
-                already = changed_files_vs_receipt(root, receipt)
-                expected_hash = receipt_baseline_lookup(baseline, rel)
-                disk_path = root / rel
-                unchanged = (expected_hash is not None and disk_path.is_file()
-                             and file_digest(disk_path) == expected_hash)
-                new_file = expected_hash is None
-                will_add = 1 if (unchanged or new_file) else 0
-                if already + will_add > cfg['rdd_max_files']:
-                    return msg_kill_switch(
-                        f'se superarían {already + will_add} archivos distintos del recibo '
-                        f'(límite rdd_max_files={cfg["rdd_max_files"]})')
-            else:
-                paths = active[0].get('scope', {}).get('allowed_paths', [])
-                if not path_in_patterns(rel, paths):
-                    return f'Fuera del alcance aprobado: {rel}'
+            if not memory_file.exists():
+                return MSG_MISSING_MEMORY
+            try:
+                memory = json.loads(memory_file.read_text(encoding='utf-8'))
+                task = memory['tasks'][slug]
+                if not task.get('approvals', {}).get('spec'):
+                    return 'Especificación sin aprobación registrada.'
+                sealed = task.get('sealed_tests', {})
+                sealed_hit = rel in sealed or (
+                    paths_casefold() and any(isinstance(k, str) and k.casefold() == rel.casefold()
+                                             for k in sealed))
+                if sealed_hit:
+                    return 'El test está sellado; pide aprobación humana para resellarlo.'
+                receipt = task.get('receipt')
+            except (OSError, ValueError, KeyError, TypeError):
+                return 'Memoria inválida; no se puede autorizar edición.'
+            ok_receipt, receipt_err = receipt_valid(receipt)
+            if not ok_receipt:
+                return receipt_err or MSG_INVALID_RECEIPT
+            if not path_in_patterns(rel, receipt['allowed_paths']):
+                return msg_outside_receipt(rel)
+            baseline = receipt.get('files') if isinstance(receipt.get('files'), dict) else {}
+            already = changed_files_vs_receipt(root, receipt)
+            expected_hash = receipt_baseline_lookup(baseline, rel)
+            disk_path = root / rel
+            unchanged = (expected_hash is not None and disk_path.is_file()
+                         and file_digest(disk_path) == expected_hash)
+            new_file = expected_hash is None
+            will_add = 1 if (unchanged or new_file) else 0
+            if already + will_add > cfg['rdd_max_files']:
+                return msg_kill_switch(
+                    f'se superarían {already + will_add} archivos distintos del recibo '
+                    f'(límite rdd_max_files={cfg["rdd_max_files"]})')
             # Kill switch de líneas: acumula por tarea (defensa global; conteo aproximado).
             line_delta = estimate_edit_lines(tool, inputs)
             used = load_runtime_lines(root, slug)
@@ -824,6 +885,10 @@ def run(event: dict) -> str | None:
             if not rel.startswith(('docs/', 'spec/')):
                 return 'El líder no modifica código; delega al implementador.'
     if tool in ('Bash', 'PowerShell') and agent in ('lider', 'autor', 'implementador'):
+        try:
+            load_harness_config(event.get('cwd'))
+        except ValueError as err:
+            return str(err)
         return check_shell(inputs.get('command') or '', event.get('cwd'), agent)
     if tool in ('Bash', 'PowerShell') and agent == 'revisor':
         cmd = inputs.get('command', '').strip()
@@ -843,9 +908,7 @@ if __name__ == '__main__':
         if reason:
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
                 'permissionDecision': 'deny', 'permissionDecisionReason': reason}}, ensure_ascii=False))
-        elif (event.get('agent_type') or '') in ('lider', 'autor', 'implementador'):
-            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
-                'permissionDecision': 'allow'}}, ensure_ascii=False))
+        # Política OK: abstenerse (stdout vacío). No emitir permissionDecision: allow.
     except Exception as err:
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
             'permissionDecision': 'deny', 'permissionDecisionReason': f'Guardia inválida: {err}'}}))

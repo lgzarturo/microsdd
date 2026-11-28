@@ -92,15 +92,12 @@ class HookFailClosedScriptTests(unittest.TestCase):
         self.assertEqual(output['permissionDecision'], 'deny')
         self.assertIn(HINT, output['permissionDecisionReason'])
 
-    def test_script_allows_lider_bash(self):
-        # AC-04 + loop-autonomo-testigo AC-06: el líder con un comando inocuo
-        # recibe allow explícito (evita el prompt de confirmación del cliente).
+    def test_script_abstains_lider_bash(self):
+        # Core Hardening 1.7.0: política OK → abstención (stdout vacío), sin allow.
         result = self.run_hook({'agent_type': 'lider', 'tool_name': 'Bash',
                                 'tool_input': {'command': 'git status'}})
         self.assertEqual(result.returncode, 0, result.stderr)
-        output = json.loads(result.stdout)['hookSpecificOutput']
-        self.assertEqual(output['hookEventName'], 'PreToolUse')
-        self.assertEqual(output['permissionDecision'], 'allow')
+        self.assertEqual(result.stdout.strip(), '')
 
 
 if __name__ == '__main__':
