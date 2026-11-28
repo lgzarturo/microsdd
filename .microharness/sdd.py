@@ -62,7 +62,8 @@ RELEASE_PATH_EXACT = frozenset({
 })
 # Resúmenes de runners: unittest (pases reales), pytest, bun y Maven.
 UNITTEST_RAN_RE = re.compile(r'^Ran (\d+) tests? in', re.M)
-UNITTEST_OK_RE = re.compile(r'^OK(?: \((.*)\))?$', re.M)
+# \r? tolera resúmenes capturados en Windows (CRLF); ver unittest_counts.
+UNITTEST_OK_RE = re.compile(r'^OK(?: \((.*)\))?\r?$', re.M)
 UNITTEST_NOT_PASSED_RE = re.compile(r'(?:skipped|expected failures)=(\d+)')
 TEST_COUNT_RES = (
     re.compile(r'\b(\d+) passed\b'),
@@ -724,8 +725,14 @@ def code_fingerprint(patterns: list[str]) -> str:
     return h.hexdigest()
 
 
+def _normalize_runner_output(output: str) -> str:
+    """Unifica CRLF/CR de capturas Windows antes de parsear resúmenes de runners."""
+    return (output or '').replace('\r\n', '\n').replace('\r', '\n')
+
+
 def unittest_counts(output: str) -> tuple[int, int] | None:
     """(pases reales, tests_run) del último resumen unittest, o None si no hay Ran."""
+    output = _normalize_runner_output(output)
     ran = UNITTEST_RAN_RE.findall(output)
     if not ran:
         return None
@@ -739,6 +746,7 @@ def unittest_counts(output: str) -> tuple[int, int] | None:
 
 def tests_ran(output: str) -> int | None:
     """Pases reales (unittest) u otros resúmenes reconocidos; None si no hay señal."""
+    output = _normalize_runner_output(output)
     uc = unittest_counts(output)
     if uc is not None:
         return uc[0]

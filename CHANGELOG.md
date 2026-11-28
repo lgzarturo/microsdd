@@ -10,6 +10,7 @@ Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de l
 - `config`: `.microharness/config.json` del repo con presupuestos RDD elevados para el propio arnés
 
 ### Corregido
+- `sdd`: `tests_ran` / `unittest_counts` toleran CRLF en resúmenes unittest (Windows CI)
 - `hook`: fail-closed real sin memoria, sin recibo RDD, digest inválido o `config.json` corrupto; elimina el fallback a `scope.allowed_paths`
 - `hook`: deja de emitir `permissionDecision: allow`; se abstiene cuando la política no deniega
 - `hook`: comandos shell no parseables (`$`, backticks, etc.) se deniegan siempre

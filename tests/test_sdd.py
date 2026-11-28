@@ -615,6 +615,9 @@ class TestsRanTests(unittest.TestCase):
             ('Ran 0 tests in 0.000s\nOK\n', 0),
             ('Ran 1 test in 0.0s\nOK (skipped=1)\n', 0),
             ('Ran 2 tests in 0.0s\nOK (skipped=1)\n', 1),
+            # Windows: captura con CRLF no debe contar 0 pases (regresión CI 1.7.0).
+            ('Ran 1 test in 0.0s\r\nOK\r\n', 1),
+            ('Ran 2 tests in 0.0s\r\nOK (skipped=1)\r\n', 1),
             ('==== 5 passed, 1 skipped in 0.2s ====', 5),
             (' 7 pass\n 0 fail\n', 7),
             ('Tests run: 3, Failures: 0\n...\nResults:\nTests run: 9, Failures: 0', 9),
