@@ -11,6 +11,7 @@ Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de l
 
 ### Corregido
 - `sdd`: `tests_ran` / `unittest_counts` toleran CRLF en resúmenes unittest (Windows CI)
+- `sdd`: fuerza UTF-8 en stdout/stderr al arrancar (evita fallo de `--help` capturado en Windows)
 - `hook`: fail-closed real sin memoria, sin recibo RDD, digest inválido o `config.json` corrupto; elimina el fallback a `scope.allowed_paths`
 - `hook`: deja de emitir `permissionDecision: allow`; se abstiene cuando la política no deniega
 - `hook`: comandos shell no parseables (`$`, backticks, etc.) se deniegan siempre

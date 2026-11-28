@@ -289,7 +289,8 @@ class CorreccionCapaTests(unittest.TestCase):
 
         help_out = subprocess.run(
             [sys.executable, str(SCRIPT), '--help'],
-            capture_output=True, text=True, encoding='utf-8', check=True)
+            capture_output=True, text=True, encoding='utf-8', errors='replace', check=True)
+        self.assertIsNotNone(help_out.stdout)
         self.assertIn('correct', help_out.stdout)
         self.assertIn('corrections', help_out.stdout)
 

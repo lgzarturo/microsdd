@@ -1892,7 +1892,20 @@ def release_propose() -> None:
     print(f'Versión propuesta: {version}')
 
 
+def _configure_stdio_utf8() -> None:
+    """Evita UnicodeDecodeError al capturar --help/--version en Windows (cp1252)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding='utf-8')
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
 def main() -> int:
+    _configure_stdio_utf8()
     p = argparse.ArgumentParser(description='MicroSDD · validación y memoria, no orquestación LLM')
     p.add_argument('--version', action='version', version=f'MicroSDD {__version__}')
     sub = p.add_subparsers(dest='command', required=True)
