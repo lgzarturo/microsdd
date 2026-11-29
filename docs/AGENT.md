@@ -4,7 +4,7 @@ MicroSDD es un micro arnés SDD (*Spec-Driven Development*) por proyecto para Cl
 
 ## Estado observado del repositorio
 
-- **Versión del paquete y CLI:** `1.7.0` (`pyproject.toml`, `.microharness/sdd.py`, `.microharness/metrics.py`).
+- **Versión del paquete y CLI:** `1.8.0` (`pyproject.toml`, `.microharness/sdd.py`, `.microharness/metrics.py`).
 - **Agentes (4):** `lider`, `autor`, `implementador`, `revisor` en `.claude/agents/`.
 - **Skills (2):** `/sdd` (orquestación del flujo y control `status|on|off`) y `/sdd-security` (auditoría defensiva en tres capas, solo bajo demanda con `disable-model-invocation: true`) en `.claude/skills/`.
 - **Modelo por defecto probado:** `claude-opus-5-5` con esfuerzo `medium` (`profile: opus-5-5-medium`). Catálogo integrado actualizado a la línea Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) con soporte de overrides por rol (`agents`) en `.microharness/config.json`.

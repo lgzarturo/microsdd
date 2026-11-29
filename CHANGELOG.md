@@ -2,6 +2,24 @@
 
 Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de los asuntos de commit; se omiten los commits de merge, que no aportan cambios propios (su contenido figura en los commits integrados).
 
+## [1.8.0] - 2026-11-29
+
+### Añadido
+- `sdd`: subcomando de solo lectura `sdd.py doctor [--json]` y validador determinista de contrato de skills (`skill_validation_errors` / `discover_skills`)
+- `models`: catálogo de perfiles integrados para Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, híbridos `hybrid-opus-sonnet` y `hybrid-fable-opus`), overrides por rol (`agents` en `config.json`) y tarifas de `claude-fable-5-2` en `.microharness/pricing.json`
+- `symbols`: subcomando experimental de solo lectura `sdd.py symbols [ruta ...]` para generar un mapa JSON compacto de superficie pública Python (`spec/symbol-map`)
+- `release`: acciones `sdd.py release prepare <version>` y `sdd.py release tag <version>` para automatizar changelog, bump de fuentes y creación de tags anotados (R-01 a R-07)
+- `scripts`: bandera `--keep-docs` en `scripts/limpiar_arnes.py` para conservar `docs/` vivo al archivar un hito en `historial/<version>/`
+
+### Corregido
+- `paths`: coincidencia de `scope.allowed_paths` anclada a raíz por segmentos con soporte recursivo de `**` en `.microharness/paths.py` (y fallback inline en `sdd.py`); `FITNESS_TEST_PATTERNS` actualizado a patrones anclados con `**/`
+- `hook`: escritura atómica de `.microharness/rdd_runtime.json`, conteo de archivos nuevos sin rastrear en `rdd_max_files` y protección case-insensitive (`casefold`) de rutas reservadas en Windows (`.claude/`, `docs/`, `spec/`, `CLAUDE.md`)
+- `bench`: paridad de `HARNESS_FILES` con el manifiesto del arnés
+
+### Otros
+- `docs`: guía `assets/guia-skills-y-flujo.md` y actualización de `README.md`, `docs/*.md`, `assets/*.md`, `.claude/skills/*/SKILL.md` y `.claude/agents/*.md`
+- `release`: archivado de `core-hardening-170` en `historial/1.7.0/` y suites de pruebas `test_skills_and_models`, `test_hardening_180`, `test_symbols` y `test_release_tools`
+
 ## [1.7.0] - 2026-11-28
 
 ### Añadido

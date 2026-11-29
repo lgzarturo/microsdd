@@ -10,8 +10,8 @@ Se basa en Semantic Versioning 2.0.0 (https://semver.org/lang/es/) y en Conventi
 
 ## Estado actual
 
-- Versión en el árbol de trabajo: `1.7.0` (`.microharness/sdd.py`, `.microharness/metrics.py` y `pyproject.toml`), con `core-hardening-170` integrado en `main` (`CHANGELOG.md` incluye `[1.7.0]`). Último tag publicado en Git: `v1.6.1` (tag `v1.7.0` o siguiente versión MINOR queda a decisión humana en su commit/proceso de release separado).
-- Mejoras sobre `1.7.0` en esta iteración: catálogo de perfiles integrados para la línea Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`), overrides por rol (`agents` en `config.json`), validador determinista de contrato de skills (`skill_validation_errors`), subcomando de solo lectura `sdd.py doctor [--json]`, paridad de `HARNESS_FILES` en `bench.py` y actualización de documentación y skills.
+- Versión en el árbol de trabajo y release: `1.8.0` (`.microharness/sdd.py`, `.microharness/metrics.py` y `pyproject.toml`), con `CHANGELOG.md` actualizado para `[1.8.0] - 2026-11-29` y tag anotado `v1.8.0` sobre `main`.
+- Capacidades integradas en `1.8.0`: catálogo de perfiles integrados para Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, híbridos `hybrid-opus-sonnet` y `hybrid-fable-opus`), overrides por rol (`agents` en `config.json`), validador determinista de skills (`skill_validation_errors`), `sdd.py doctor [--json]`, endurecimiento de `paths.py` (coincidencia anclada a raíz con `**`), conteo de archivos nuevos en `rdd_max_files` y casefold Windows en `pretool.py`, subcomando experimental `sdd.py symbols`, acciones `sdd.py release prepare|tag` (R-01 a R-07) y `limpiar_arnes.py --keep-docs`.
 
 
 ## API pública
@@ -84,7 +84,7 @@ Mientras la versión mayor sea 0, la API pública puede cambiar. En esta fase, u
 11. Solo con autorización explícita: release de GitHub desde el tag existente, con las notas de la sección correspondiente de `CHANGELOG.md` y marcado como prerelease si es `-rc.N`; lo crea el humano en la interfaz web o el líder con la CLI `gh`, si está disponible y autorizada.
 12. El líder registra en `memory.json` una observación con el tag y el enlace del release.
 
-Mientras no exista la herramienta de release, los pasos 3 y 5 se hacen a mano; cuando exista, la tarea de release la usará sin saltarse aprobaciones.
+La herramienta `sdd.py release` implementa las tres acciones (`propose`, `prepare` y `tag`), usadas en los pasos 3, 5 y 9 dentro del flujo MicroSDD sin saltarse aprobaciones.
 
 ## Instalación
 
