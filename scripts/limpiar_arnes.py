@@ -113,7 +113,7 @@ def validate(root: Path, version: str) -> list[tuple[Path, Path]]:
     return plan
 
 
-def archive(root: Path, plan: list[tuple[Path, Path]]) -> None:
+def archive(root: Path, plan: list[tuple[Path, Path]], *, keep_docs: bool = False) -> None:
     for source, dest in plan:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
@@ -127,7 +127,10 @@ def archive(root: Path, plan: list[tuple[Path, Path]]) -> None:
         for original, copy in pairs:
             if not copy.is_file() or original.read_bytes() != copy.read_bytes():
                 raise OSError(f'La copia de {original} no coincide byte a byte.')
+    docs_root = root / 'docs'
     for source, _ in plan:
+        if keep_docs and source.parent == docs_root:
+            continue
         if source.is_dir():
             shutil.rmtree(source)
         else:
@@ -143,9 +146,10 @@ def archive(root: Path, plan: list[tuple[Path, Path]]) -> None:
     gitkeep = root / 'spec' / '.gitkeep'
     if not gitkeep.exists():
         gitkeep.write_bytes(b'')
-    docs = sorted(p.name for p in (root / 'docs').iterdir())
+    docs = sorted(p.name for p in docs_root.iterdir())
     spec = [p.name for p in (root / 'spec').iterdir()]
-    if docs != sorted(DOCS) or spec != ['.gitkeep'] or not (root / '.microharness' / 'memory.json').is_file():
+    if (not keep_docs and docs != sorted(DOCS)) or spec != ['.gitkeep'] or not (
+            root / '.microharness' / 'memory.json').is_file():
         raise OSError('El estado posterior no coincide con el de sdd.py init.')
     if runtime.exists():
         raise OSError('Quedó .microharness/rdd_runtime.json tras la limpieza.')
@@ -155,6 +159,8 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('version', help='versión SemVer del release, p. ej. 1.2.0')
     parser.add_argument('--dry-run', action='store_true', help='muestra el plan sin escribir nada')
+    parser.add_argument('--keep-docs', action='store_true',
+                        help='conserva los archivos vivos de docs/ tras archivar su copia en historial/')
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent.parent if root is None else root
     try:
@@ -165,18 +171,24 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     print(f'Plan de archivado en historial/{args.version}:')
     for source, dest in plan:
         print(f'- {source.relative_to(root).as_posix()} -> {dest.relative_to(root).as_posix()}')
-    print('Se eliminarán los originales y se ejecutará .microharness/sdd.py init.')
+    if args.keep_docs:
+        print('Se eliminarán memory.json y spec/ (conservando docs/ vivos) y se ejecutará .microharness/sdd.py init.')
+    else:
+        print('Se eliminarán los originales y se ejecutará .microharness/sdd.py init.')
     if args.dry_run:
         print('Modo --dry-run: no se escribió nada.')
         return 0
     try:
-        archive(root, plan)
+        archive(root, plan, keep_docs=args.keep_docs)
     except OSError as exc:
         print(f'ERROR: {exc}\nRemediación: git restore --source=HEAD --staged --worktree -- docs spec '
               f'.microharness/memory.json y elimina historial/{args.version}/', file=sys.stderr)
         return 1
     print('Limpieza completada. La herramienta no crea commits, tags ni hace push. Próximos pasos:')
-    print(f'  git add -- historial/{args.version} docs spec .microharness/memory.json')
+    if args.keep_docs:
+        print(f'  git add -- historial/{args.version} spec .microharness/memory.json')
+    else:
+        print(f'  git add -- historial/{args.version} docs spec .microharness/memory.json')
     print(f'  git commit -m "chore(release): archiva historial {args.version}"')
     return 0
 
