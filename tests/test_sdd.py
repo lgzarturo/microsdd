@@ -615,6 +615,9 @@ class TestsRanTests(unittest.TestCase):
             ('Ran 0 tests in 0.000s\nOK\n', 0),
             ('Ran 1 test in 0.0s\nOK (skipped=1)\n', 0),
             ('Ran 2 tests in 0.0s\nOK (skipped=1)\n', 1),
+            # Windows: captura con CRLF no debe contar 0 pases (regresión CI 1.7.0).
+            ('Ran 1 test in 0.0s\r\nOK\r\n', 1),
+            ('Ran 2 tests in 0.0s\r\nOK (skipped=1)\r\n', 1),
             ('==== 5 passed, 1 skipped in 0.2s ====', 5),
             (' 7 pass\n 0 fail\n', 7),
             ('Tests run: 3, Failures: 0\n...\nResults:\nTests run: 9, Failures: 0', 9),
@@ -915,9 +918,9 @@ class VersionTests(unittest.TestCase):
         # AC-01: solo lectura del script real.
         result = subprocess.run([sys.executable, str(SCRIPT), '--version'], capture_output=True, text=True,
                                 encoding='utf-8', check=False)
-        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'MicroSDD 1.6.1'))
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'MicroSDD 1.7.0'))
         source = SCRIPT.read_text(encoding='utf-8')
-        self.assertEqual(len(re.findall(r"^__version__ = '1\.6\.1'\r?$", source, flags=re.M)), 1)
+        self.assertEqual(len(re.findall(r"^__version__ = '1\.7\.0'\r?$", source, flags=re.M)), 1)
         # AC-03: pyproject.toml replica __version__ (regex: tomllib no existe en 3.10).
         pyproject = (SCRIPT.parents[1] / 'pyproject.toml').read_text(encoding='utf-8')
         declared = re.search(r'^version = "([^"]+)"\r?$', pyproject, flags=re.M)

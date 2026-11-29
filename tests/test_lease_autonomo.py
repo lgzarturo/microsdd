@@ -175,13 +175,16 @@ class LeaseAutonomoTests(unittest.TestCase):
         return self.hook.run({'tool_name': 'Bash', 'cwd': str(self.root),
                               'agent_type': agent, 'tool_input': {'command': cmd}})
 
-    def hook_main(self, agent, cmd):
+    def hook_main_raw(self, agent, cmd):
         event = {'agent_type': agent, 'tool_name': 'Bash', 'cwd': str(self.root),
                  'tool_input': {'command': cmd}}
         proc = subprocess.run([sys.executable, str(HOOK_PATH)], input=json.dumps(event),
                               capture_output=True, text=True, cwd=self.root)
-        self.assertEqual(proc.returncode, 0)
-        return json.loads(proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def hook_main(self, agent, cmd):
+        return json.loads(self.hook_main_raw(agent, cmd))
 
     def test_hook_permite_seal_lider_sin_nota(self):
         reason = self.hook_run(
@@ -206,9 +209,10 @@ class LeaseAutonomoTests(unittest.TestCase):
                     agent, 'python3 .microharness/sdd.py seal x --by lider --evidence texto')
                 self.assertIsNotNone(reason)
 
-    def test_main_emite_allow_explicito(self):
-        payload = self.hook_main('lider', 'python3 .microharness/sdd.py check x')
-        self.assertEqual(payload['hookSpecificOutput']['permissionDecision'], 'allow')
+    def test_main_abstiene_si_politica_ok(self):
+        # 1.7.0: sin permissionDecision allow; stdout vacío.
+        raw = self.hook_main_raw('lider', 'python3 .microharness/sdd.py check x')
+        self.assertEqual(raw.strip(), '')
 
     def test_main_emite_deny_al_bloquear(self):
         payload = self.hook_main(

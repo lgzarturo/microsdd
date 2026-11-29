@@ -6,6 +6,7 @@ import argparse
 import ast
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -26,7 +27,7 @@ TASK_FILES = ('spec.json', 'requerimientos.md', 'plan.md', 'tareas.md')
 STATES = ('pendiente', 'proceso', 'terminado')
 SLUG_RE = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
 COMMIT_RE = re.compile(r'^(feat|fix|docs|test|refactor|perf|chore)(\([a-z0-9][a-z0-9-]*\))?(!)?: [^\n]{1,72}$')
-__version__ = '1.6.1'
+__version__ = '1.7.0'
 SUBJECT_RE = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?: ')
 FINAL_TAG_RE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 LOCK_TIMEOUT = 10.0
@@ -61,7 +62,8 @@ RELEASE_PATH_EXACT = frozenset({
 })
 # Resúmenes de runners: unittest (pases reales), pytest, bun y Maven.
 UNITTEST_RAN_RE = re.compile(r'^Ran (\d+) tests? in', re.M)
-UNITTEST_OK_RE = re.compile(r'^OK(?: \((.*)\))?$', re.M)
+# \r? tolera resúmenes capturados en Windows (CRLF); ver unittest_counts.
+UNITTEST_OK_RE = re.compile(r'^OK(?: \((.*)\))?\r?$', re.M)
 UNITTEST_NOT_PASSED_RE = re.compile(r'(?:skipped|expected failures)=(\d+)')
 TEST_COUNT_RES = (
     re.compile(r'\b(\d+) passed\b'),
@@ -603,43 +605,96 @@ def spec_fingerprint(path: Path, spec: dict) -> str:
     return digest.hexdigest()
 
 
-def normalized_rel(raw: str) -> str:
-    raw = raw.replace('\\', '/')
-    path = PurePosixPath(raw)
-    if path.is_absolute() or '..' in path.parts or raw.strip() != raw or not raw:
-        raise ValueError(f'Ruta insegura: {raw!r}')
-    return str(path)
+def _inline_paths_fallback():
+    """Misma API que paths.py si el archivo aún no está en el árbol (fixtures/legacy)."""
+
+    def normalized_rel(raw: str) -> str:
+        raw = raw.replace('\\', '/')
+        path = PurePosixPath(raw)
+        if path.is_absolute() or '..' in path.parts or raw.strip() != raw or not raw:
+            raise ValueError(f'Ruta insegura: {raw!r}')
+        return str(path)
+
+    def path_allowed(relative: str, patterns: list[str], *, case_insensitive: bool = False) -> bool:
+        relative = normalized_rel(relative)
+        rel_cmp = relative.casefold() if case_insensitive else relative
+        for pattern in patterns:
+            if not isinstance(pattern, str):
+                continue
+            try:
+                pat = normalized_rel(pattern)
+            except ValueError:
+                continue
+            pat_cmp = pat.casefold() if case_insensitive else pat
+            if PurePosixPath(rel_cmp).match(pat_cmp):
+                return True
+            if pat_cmp.endswith('/**') and rel_cmp.startswith(pat_cmp[:-3] + '/'):
+                return True
+        return False
+
+    return type('paths_fallback', (), {
+        'normalized_rel': staticmethod(normalized_rel),
+        'path_allowed': staticmethod(path_allowed),
+    })()
 
 
-def path_allowed(relative: str, patterns: list[str]) -> bool:
-    relative = normalized_rel(relative)
-    return any(PurePosixPath(relative).match(pattern) or
-               (pattern.endswith('/**') and relative.startswith(pattern[:-3] + '/'))
-               for pattern in patterns)
+def _load_paths_mod():
+    path = Path(__file__).resolve().parent / 'paths.py'
+    if not path.is_file():
+        return _inline_paths_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_paths', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_paths = _load_paths_mod()
+normalized_rel = _paths.normalized_rel
+path_allowed = _paths.path_allowed
+
+
+def _git_ok() -> bool:
+    if (ROOT / '.git').exists():
+        return True
+    return subprocess.run(
+        ['git', 'rev-parse', '--is-inside-work-tree'],
+        cwd=ROOT, capture_output=True, text=True).returncode == 0
+
+
+def _git_has_head() -> bool:
+    return subprocess.run(
+        ['git', 'rev-parse', '--verify', 'HEAD'],
+        cwd=ROOT, capture_output=True, text=True).returncode == 0
+
+
+def _run_git(command: list[str]) -> str:
+    r = subprocess.run(command, cwd=ROOT, capture_output=True, encoding='utf-8', check=False)
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout or '').strip()[:200]
+        raise RuntimeError(
+            f'git falló ({r.returncode}) en {" ".join(command)}'
+            + (f': {detail}' if detail else ''))
+    return r.stdout
 
 
 def diff_files() -> list[str]:
-    if not (ROOT / '.git').exists() and not subprocess.run(['git', 'rev-parse', '--is-inside-work-tree'],
-        cwd=ROOT, capture_output=True, text=True).returncode == 0:
+    if not _git_ok():
         return []
-    commands = (['git', 'diff', '--name-only', '-z', 'HEAD'], ['git', 'ls-files', '-z', '--others', '--exclude-standard'])
     files: set[str] = set()
-    for command in commands:
-        r = subprocess.run(command, cwd=ROOT, capture_output=True, encoding='utf-8', check=False)
-        if r.returncode == 0:
-            files.update(n for n in r.stdout.split('\0') if n)
+    if _git_has_head():
+        files.update(n for n in _run_git(['git', 'diff', '--name-only', '-z', 'HEAD']).split('\0') if n)
+    files.update(n for n in _run_git(
+        ['git', 'ls-files', '-z', '--others', '--exclude-standard']).split('\0') if n)
     return sorted(files)
 
 
 def tracked_files() -> list[str]:
     """Archivos rastreados por Git en la raíz (sin untracked)."""
-    if not (ROOT / '.git').exists() and not subprocess.run(['git', 'rev-parse', '--is-inside-work-tree'],
-        cwd=ROOT, capture_output=True, text=True).returncode == 0:
+    if not _git_ok():
         return []
-    r = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, encoding='utf-8', check=False)
-    if r.returncode != 0:
-        return []
-    return sorted(n for n in r.stdout.split('\0') if n)
+    return sorted(n for n in _run_git(['git', 'ls-files', '-z']).split('\0') if n)
 
 
 def build_receipt(patterns: list[str]) -> dict:
@@ -670,8 +725,14 @@ def code_fingerprint(patterns: list[str]) -> str:
     return h.hexdigest()
 
 
+def _normalize_runner_output(output: str) -> str:
+    """Unifica CRLF/CR de capturas Windows antes de parsear resúmenes de runners."""
+    return (output or '').replace('\r\n', '\n').replace('\r', '\n')
+
+
 def unittest_counts(output: str) -> tuple[int, int] | None:
     """(pases reales, tests_run) del último resumen unittest, o None si no hay Ran."""
+    output = _normalize_runner_output(output)
     ran = UNITTEST_RAN_RE.findall(output)
     if not ran:
         return None
@@ -685,6 +746,7 @@ def unittest_counts(output: str) -> tuple[int, int] | None:
 
 def tests_ran(output: str) -> int | None:
     """Pases reales (unittest) u otros resúmenes reconocidos; None si no hay señal."""
+    output = _normalize_runner_output(output)
     uc = unittest_counts(output)
     if uc is not None:
         return uc[0]
@@ -794,7 +856,11 @@ def rdd_diff_line_errors(spec: dict) -> list[str]:
         return []
     limit = config()['rdd_max_lines']
     total = 0
-    for relative in diff_files():
+    try:
+        changed = diff_files()
+    except RuntimeError as err:
+        return [str(err)]
+    for relative in changed:
         try:
             if not path_allowed(relative, patterns):
                 continue
@@ -826,8 +892,12 @@ def version_mix_errors() -> list[str]:
     work_ver = re.search(r"^__version__ = '([^']*)'", work_text, re.M)
     if not head_ver or not work_ver or head_ver.group(1) == work_ver.group(1):
         return []
+    try:
+        changed = diff_files()
+    except RuntimeError as err:
+        return [str(err)]
     mixed = []
-    for f in diff_files():
+    for f in changed:
         if f == relative or is_release_path(f):
             continue
         # Mismo ruido que ignora el alcance: no son cambio de función.
@@ -1133,7 +1203,11 @@ def fitness_errors(spec: dict) -> list[str]:
     protected = {normalized_rel(p) for p in testing.get('protected_tests', [])}
     limits = {**FITNESS_DEFAULTS, **fitness}
     errors: list[str] = []
-    for relative in diff_files():
+    try:
+        changed = diff_files()
+    except RuntimeError as err:
+        return [str(err)]
+    for relative in changed:
         if (relative.lower().endswith('.py') and path_allowed(relative, patterns)
                 and (ROOT / relative).is_file() and relative not in protected
                 and not path_allowed(relative, test_patterns)):
@@ -1240,7 +1314,12 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         if s.get('state') == 'terminado' and not task_memory.get('approvals', {}).get('close'):
             errors.append('No consta aprobación humana de cierre')
     if scope and patterns:
-        for filename in diff_files():
+        try:
+            changed = diff_files()
+        except RuntimeError as err:
+            errors.append(str(err))
+            changed = []
+        for filename in changed:
             if filename.startswith(('spec/', 'docs/', '.microharness/')) or filename in ('CLAUDE.md',):
                 continue
             if not path_allowed(filename, patterns):
@@ -1813,7 +1892,20 @@ def release_propose() -> None:
     print(f'Versión propuesta: {version}')
 
 
+def _configure_stdio_utf8() -> None:
+    """Evita UnicodeDecodeError al capturar --help/--version en Windows (cp1252)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding='utf-8')
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
 def main() -> int:
+    _configure_stdio_utf8()
     p = argparse.ArgumentParser(description='MicroSDD · validación y memoria, no orquestación LLM')
     p.add_argument('--version', action='version', version=f'MicroSDD {__version__}')
     sub = p.add_subparsers(dest='command', required=True)

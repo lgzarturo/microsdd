@@ -1,5 +1,6 @@
 """Pruebas del bloqueo de autoaprobación (spec bloquear-autoaprobacion)."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -288,13 +289,23 @@ class EditPolicyTests(unittest.TestCase):
         self.assertIsNotNone(reason)
         self.assertIn('solo lectura', reason)
 
+    def make_receipt(self, allowed):
+        payload = {'allowed_paths': list(allowed), 'files': {}}
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+        return {'at': '2026-01-01T00:00:00+00:00', 'allowed_paths': list(allowed),
+                'files': {}, 'digest': digest}
+
     def make_task(self, allowed, approved=True):
         (self.cwd / 'spec' / 't').mkdir(parents=True)
         (self.cwd / '.microharness').mkdir()
         spec = {'id': 't', 'state': 'proceso', 'scope': {'allowed_paths': allowed}}
         (self.cwd / 'spec' / 't' / 'spec.json').write_text(json.dumps(spec), encoding='utf-8')
         approval = {'by': 'P', 'evidence': 'ok'} if approved else None
-        memory = {'tasks': {'t': {'approvals': {'spec': approval, 'close': None}, 'sealed_tests': {}}}}
+        task = {'approvals': {'spec': approval, 'close': None}, 'sealed_tests': {}}
+        if approved:
+            task['receipt'] = self.make_receipt(allowed)
+        memory = {'tasks': {'t': task}}
         (self.cwd / '.microharness' / 'memory.json').write_text(json.dumps(memory), encoding='utf-8')
 
     def test_ac07_implementer_edits_only_harness_files_in_scope(self):

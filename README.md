@@ -77,7 +77,7 @@ Sin manifiesto, `on`/`off`/`uninstall` fallan con código 1. Tras `on`/`off`, re
 
 1. Abre el proyecto con `claude --agent lider` (o confía en `agent: lider` del settings fusionado).
 2. Encarga el trabajo al líder (`/sdd …` o una petición concreta).
-3. Flujo: líder → autor → (aprobación) → implementador → revisor → (aprobación de cierre). Tú apruebas en lenguaje natural. Con `agent_may_approve` (default **true**) **solo el líder** registra tu cita en `note` y ejecuta `approve`/`seal`/`allow-test-command` con `--evidence @note:<id>`; el hook deniega esos subcomandos a autor, implementador y roles ausentes. No puede demostrar que la frase la escribiste tú. Modo estricto: `{"agent_may_approve": false}` en `.microharness/config.json`.
+3. Flujo: líder → autor → (aprobación de spec) → implementador → revisor → cierre. Tú apruebas la spec en lenguaje natural. Con `agent_may_approve` (default **true**) **solo el líder** registra tu cita en `note` y ejecuta `approve … spec` / `allow-test-command` con `--evidence @note:<id>`; tras ese lease, `seal` y `approve … close` son autónomos del líder (sin nueva interrupción). El hook deniega esos subcomandos a autor, implementador y roles ausentes. No puede demostrar que la frase la escribiste tú. Modo estricto: `{"agent_may_approve": false}` en `.microharness/config.json`.
 
 ### Modelo, ODD y RDD (`config.json`)
 
@@ -90,7 +90,8 @@ Sin manifiesto, `on`/`off`/`uninstall` fallan con código 1. Tras `on`/`off`, re
 | `rdd_max_lines` | 500 | Kill switch de líneas: **defensa global del implementador** (aplica aunque `method.optional` no incluya RDD). Acumula un conteo **aproximado** por tarea en `.microharness/rdd_runtime.json` (no versionado; `init`/`limpiar_arnes` lo borran). |
 
 - Progreso / descubrimientos: `note --progress '…' --evidence '…'` y `note --discovery '…' --evidence '…'` → `project.progress` / `project.discoveries`.
-- Al aprobar la spec se genera un **recibo RDD** (`tasks.<slug>.receipt`) con digest y hashes del alcance; el hook rechaza rutas fuera de ese recibo (en Windows la comparación de rutas es case-insensitive; se sigue el destino real de symlinks).
+- Al aprobar la spec se genera un **recibo RDD** (`tasks.<slug>.receipt`) con digest y hashes del alcance; el hook **exige** ese recibo (fail-closed: sin memoria, sin recibo, digest inválido o `config.json` corrupto → deniega; no hay fallback al `scope` de la spec). Rechaza rutas fuera del recibo (matching compartido con `sdd.py` vía `.microharness/paths.py`; en Windows case-insensitive; se sigue el destino real de symlinks).
+- Si el hook no deniega, **se abstiene** (no emite `permissionDecision: allow`); Claude Code aplica sus permisos nativos. Comandos shell no parseables (`$`, backticks, etc.) se deniegan.
 - El implementador no puede usar `Write` sobre archivos existentes ni Edit/MultiEdit que reescriban casi todo el archivo.
 
 Flujo completo, archivos, máquina de estados y `spec.json`: [assets/arnes-completo.md](assets/arnes-completo.md).

@@ -2,6 +2,25 @@
 
 Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de los asuntos de commit; se omiten los commits de merge, que no aportan cambios propios (su contenido figura en los commits integrados).
 
+## [1.7.0] - 2026-11-28
+
+### Añadido
+- `paths`: módulo `.microharness/paths.py` con normalización y matching de alcance compartido entre `sdd.py` y el hook; incluido en `MANIFEST`, payload y `worktree sync`
+- `ci`: `tests.yml` dispara también en `push` a `main` y `pull_request` (además de `workflow_dispatch`)
+- `config`: `.microharness/config.json` del repo con presupuestos RDD elevados para el propio arnés
+
+### Corregido
+- `sdd`: `tests_ran` / `unittest_counts` toleran CRLF en resúmenes unittest (Windows CI)
+- `sdd`: fuerza UTF-8 en stdout/stderr al arrancar (evita fallo de `--help` capturado en Windows)
+- `hook`: fail-closed real sin memoria, sin recibo RDD, digest inválido o `config.json` corrupto; elimina el fallback a `scope.allowed_paths`
+- `hook`: deja de emitir `permissionDecision: allow`; se abstiene cuando la política no deniega
+- `hook`: comandos shell no parseables (`$`, backticks, etc.) se deniegan siempre
+- `sdd`: `diff_files` / `tracked_files` propagan fallos de Git en lugar de listas vacías silenciosas
+- `docs`: README, `lider.md` y arnés alineados con abstención de permisos, recibo obligatorio y cierre autónomo bajo lease
+
+### Otros
+- `tests`: suite adversarial `test_core_hardening_170` y ajustes de `test_hook_fail_closed` / `test_lease_autonomo` / `test_bloquear_autoaprobacion`
+
 ## [1.6.1] - 2026-11-21
 
 ### Añadido

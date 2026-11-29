@@ -105,6 +105,7 @@ Copiados desde `MANIFEST`:
 - `.claude/skills/sdd-security/references/herramientas-bloqueo.md`
 - `.claude/settings.json` (creado o fusionado)
 - `.microharness/sdd.py`
+- `.microharness/paths.py`
 - `.microharness/python.sh`
 - `.microharness/python.ps1`
 - `.microharness/python.cmd`

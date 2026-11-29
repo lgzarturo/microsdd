@@ -1,7 +1,10 @@
 # Copiar a .github/workflows/tests.yml (requiere permiso `workflow` en el token).
-# Objetivo 1.1.3: unittest en ubuntu-latest y windows-latest.
+# Objetivo 1.7.0: unittest automático en push/PR además de disparo manual.
 name: tests
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 jobs:
   unittest:

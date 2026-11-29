@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "id": "core-hardening-170",
+  "title": "Core Hardening 1.7.0: fail-closed hook/config/recibo, abstención de allow, paths unificados, Git/shell estrictos, CI automático",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 3,
+  "method": {
+    "primary": "SDD",
+    "optional": [
+      "RDD",
+      "ODD"
+    ],
+    "notes": "RDD: recibo congela alcance del arnés al aprobar. ODD: pasos T01–T10 quirúrgicos; Edit/diffs; no Write sobre existentes salvo paths.py nuevo."
+  },
+  "scope": {
+    "allowed_paths": [
+      ".claude/hooks/pretool.py",
+      ".claude/agents/lider.md",
+      ".microharness/sdd.py",
+      ".microharness/paths.py",
+      ".microharness/metrics.py",
+      ".microharness/config.json",
+      ".github/workflows/tests.yml",
+      "src/microsdd/installer.py",
+      "tests/**",
+      "README.md",
+      "CHANGELOG.md",
+      "pyproject.toml",
+      "uv.lock",
+      "assets/arnes-completo.md",
+      "assets/proceso-versionado.md",
+      "src/microsdd/worktree.py",
+      "spec/core-hardening-170/**"
+    ],
+    "excluded": [
+      ".claude/settings.json",
+      ".claude/agents/autor.md",
+      ".claude/agents/implementador.md",
+      ".claude/agents/revisor.md",
+      ".claude/skills/**",
+      "bench/**",
+      "historial/**",
+      "docs/**"
+    ]
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01",
+      "AC-02",
+      "AC-03",
+      "AC-04",
+      "AC-05",
+      "AC-06",
+      "AC-07",
+      "AC-08",
+      "AC-09",
+      "AC-10"
+    ],
+    "preconditions": [
+      "Rama cursor/core-hardening-170-2c95 sobre main 07740a8; versión 1.6.1; sin otras tareas en proceso",
+      "Hechos P0 confirmados en pretool.py, sdd.py y tests.yml",
+      "Programador aprobó el plan Core Hardening 1.7.0 (Implement the plan as specified)",
+      "Python >= 3.10; stdlib only en runtime del arnés",
+      "version_mix_errors: bump 1.7.0 en commits separados del cambio funcional"
+    ]
+  },
+  "testing": {
+    "strategy": "tdd",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-v"
+      ]
+    ],
+    "min_tests": 15,
+    "protected_tests": [
+      "tests/test_core_hardening_170.py"
+    ],
+    "mutation": {
+      "enabled": false,
+      "command": [],
+      "reason": "Sin herramienta de mutación en el proyecto; fase RED de T01 y subTests adversariales cubren regresiones fail-open."
+    },
+    "fitness": {
+      "enabled": false,
+      "max_params": 4,
+      "max_complexity": 10,
+      "max_lines": 250
+    }
+  }
+}
