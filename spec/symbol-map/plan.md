@@ -36,14 +36,13 @@ Leído y ejecutado en `0638cb7` (versión 1.5.3) y revalidado en `23cec87`, que 
 
 **`source` en la salida.** El modo cambia qué archivos entran, así que debe verse. Git roto, o una raíz sin rastrear dentro de otro repositorio, no se confunde con un repositorio sin Python.
 
-### Parche del hook (DEC-01 A; lo aplica el humano)
+### Parche del hook (DEC-01 A)
 ```diff
--SDD_ALLOWED = ('init', 'new', 'check', 'review', 'commit-check', 'note', 'release', '--version', '--help')
-+SDD_ALLOWED = ('init', 'new', 'check', 'review', 'commit-check', 'note', 'release', 'symbols', '--version', '--help')
-```
-```diff
--            f'commit-check, note, release, --version o --help; {version_hint}; '
-+            f'commit-check, note, release, symbols, --version o --help; {version_hint}; '
+ SDD_ALLOWED = (
+     'init', 'new', 'check', 'review', 'commit-check', 'note', 'release',
+-    'correct', 'corrections', 'doctor', '--version', '--help',
++    'correct', 'corrections', 'doctor', 'symbols', '--version', '--help',
+ )
 ```
 Dos líneas, fuera del contador de líneas del implementador. `check` lo acepta porque la ruta está en `allowed_paths`. `revisor` no cambia.
 

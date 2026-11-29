@@ -315,6 +315,25 @@ class LimpiarArnesTests(unittest.TestCase):
         self.commit_repo(self.root)
         self.assert_rejected()
 
+    def test_keep_docs_archives_snapshot_and_preserves_live_docs(self):
+        self.make_repo()
+        before = snapshot(self.root)
+        code, out, err = self.run_tool(['1.2.0', '--keep-docs'])
+        self.assertEqual(code, 0, out + err)
+        hist = self.root / 'historial' / '1.2.0'
+        for doc in DOCS:
+            live = (self.root / 'docs' / doc).read_bytes()
+            expected = before[f'docs/{doc}']
+            self.assertEqual(live, expected, f'docs/{doc} no debe sobrescribirse')
+            self.assertEqual((hist / 'docs' / doc).read_bytes(), expected, f'historial docs/{doc}')
+        self.assertEqual([p.name for p in (self.root / 'spec').iterdir()], ['.gitkeep'])
+        self.assertEqual(
+            (self.root / '.microharness' / 'memory.json').read_bytes(),
+            self.init_reference()['.microharness/memory.json'],
+        )
+        self.assertIn('historial/1.2.0 spec .microharness/memory.json', out)
+        self.assertNotIn('historial/1.2.0 docs ', out)
+
 
 if __name__ == '__main__':
     unittest.main()

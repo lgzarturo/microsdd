@@ -27,11 +27,12 @@ TASK_FILES = ('spec.json', 'requerimientos.md', 'plan.md', 'tareas.md')
 STATES = ('pendiente', 'proceso', 'terminado')
 SLUG_RE = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
 COMMIT_RE = re.compile(r'^(feat|fix|docs|test|refactor|perf|chore)(\([a-z0-9][a-z0-9-]*\))?(!)?: [^\n]{1,72}$')
-__version__ = '1.7.0'
+__version__ = '1.8.0'
 SUBJECT_RE = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?: ')
 FINAL_TAG_RE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+RELEASE_VERSION_RE = re.compile(r'^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$')
 LOCK_TIMEOUT = 10.0
-DEFAULT_MODEL = 'claude-opus-5-5'  # único id confirmado en el repo; no inventar otros
+DEFAULT_MODEL = 'claude-opus-5-5'  # perfil default probado; catálogo activo abajo
 DEFAULT_EFFORT = 'medium'
 DEFAULT_PROFILE_ID = 'opus-5-5-medium'
 DEFAULT_ODD_MAX_RETRIES = 3
@@ -40,16 +41,68 @@ DEFAULT_RDD_MAX_FILES = 20
 DEFAULT_RDD_MAX_LINES = 500
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 PROFILE_STATUSES = ('probado', 'experimental')
-# Solo el default está verificado en la práctica (eval-esfuerzo.md no ejecutado).
+# Solo opus-5-5-medium está verificado en la práctica (eval-esfuerzo.md no ejecutado).
+# Catálogo alineado con los modelos activos de Claude (noviembre 2026):
+# Fable 5.2 (default high), Opus 5.5 (default medium), Sonnet 5.5 (default high), Haiku 5.5 (default medium).
 BUILTIN_PROFILES = {
     DEFAULT_PROFILE_ID: {
         'status': 'probado',
         'model': DEFAULT_MODEL,
         'effort': DEFAULT_EFFORT,
     },
+    'opus-5-5-high': {
+        'status': 'experimental',
+        'model': 'claude-opus-5-5',
+        'effort': 'high',
+    },
+    'fable-5-2-high': {
+        'status': 'experimental',
+        'model': 'claude-fable-5-2',
+        'effort': 'high',
+    },
+    'sonnet-5-5-high': {
+        'status': 'experimental',
+        'model': 'claude-sonnet-5-5',
+        'effort': 'high',
+    },
+    'sonnet-5-5-medium': {
+        'status': 'experimental',
+        'model': 'claude-sonnet-5-5',
+        'effort': 'medium',
+    },
+    'haiku-5-5-medium': {
+        'status': 'experimental',
+        'model': 'claude-haiku-5-5',
+        'effort': 'medium',
+    },
+    'hybrid-opus-sonnet': {
+        'status': 'experimental',
+        'model': 'claude-opus-5-5',
+        'effort': 'medium',
+        'agents': {
+            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
+            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+        },
+    },
+    'hybrid-fable-opus': {
+        'status': 'experimental',
+        'model': 'claude-opus-5-5',
+        'effort': 'medium',
+        'agents': {
+            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+        },
+    },
 }
 AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
 FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+SKILL_FRONTMATTER_KEYS = frozenset({
+    'name', 'description', 'argument-hint', 'disable-model-invocation',
+    'user-invocable', 'allowed-tools', 'model', 'effort', 'context', 'agent', 'hooks',
+})
+SKILL_BOOL_KEYS = frozenset({'disable-model-invocation', 'user-invocable'})
+SKILL_CONTEXTS = ('fork', 'inline')
+SKILL_REF_RE = re.compile(r'references/[A-Za-z0-9._/-]+')
 NOTE_EVIDENCE_MAX_AGE_S = 1800
 NOTE_REF_RE = re.compile(r'^@note:([a-zA-Z0-9_-]+)$')
 NOTE_IN_CMD_RE = re.compile(r'@note:[a-zA-Z0-9_-]+')
@@ -120,11 +173,16 @@ INTEGRITY_FIELDS = (
     (('receipt',), ('aprobación_spec',)),
 )
 FITNESS_DEFAULTS = {'max_params': 4, 'max_complexity': 10, 'max_lines': 250}
-FITNESS_TEST_PATTERNS = ('test_*.py', '*_test.py', 'conftest.py', 'tests/**')
+FITNESS_TEST_PATTERNS = ('**/test_*.py', '**/*_test.py', '**/conftest.py', 'tests/**')
 FITNESS_MEASURE_LIMITS = {'líneas': 'max_lines', 'parámetros': 'max_params', 'complejidad': 'max_complexity'}
 # Nodos que suman 1 a la complejidad; por nombre porque ast.match_case no existe antes de Python 3.10.
 FITNESS_BRANCH_NODES = ('If', 'IfExp', 'For', 'AsyncFor', 'While', 'ExceptHandler', 'match_case')
 FITNESS_ANALYSIS_ERRORS = (OSError, SyntaxError, ValueError, RecursionError, MemoryError)
+SYMBOL_TEST_FILES = frozenset({'conftest.py'})
+SYMBOL_TEST_DIRS = frozenset({'tests', 'test'})
+SYMBOL_NOISE_DIRS = frozenset({
+    '__pycache__', 'node_modules', 'venv', 'env', 'site-packages', 'build', 'dist',
+})
 EMPTY_MEMORY = {
     'schema_version': 1,
     'project': {'observations': [], 'decisions': [], 'progress': [], 'discoveries': []},
@@ -258,11 +316,47 @@ def _positive_int(data: dict, key: str, lo: int, hi: int) -> None:
         raise ValueError(f'.microharness/config.json: {key} debe ser un entero entre {lo} y {hi}')
 
 
+def _validate_agent_overrides(raw: object, tag: str) -> dict[str, dict[str, str]]:
+    if not isinstance(raw, dict):
+        raise ValueError(f'{tag} debe ser un objeto por rol ({", ".join(AGENT_NAMES)})')
+    unknown_roles = sorted(set(raw) - set(AGENT_NAMES))
+    if unknown_roles:
+        raise ValueError(f'{tag}: roles no admitidos: {", ".join(unknown_roles)}')
+    normalized: dict[str, dict[str, str]] = {}
+    for role, entry in raw.items():
+        rtag = f'{tag}.{role}'
+        if not isinstance(entry, dict) or not entry:
+            raise ValueError(f'{rtag} debe ser un objeto con model y/o effort')
+        unknown_keys = sorted(set(entry) - {'model', 'effort'})
+        if unknown_keys:
+            raise ValueError(f'{rtag}: claves no admitidas: {", ".join(unknown_keys)}')
+        out: dict[str, str] = {}
+        if 'model' in entry:
+            model = entry['model']
+            if not (isinstance(model, str) and model.strip()):
+                raise ValueError(f'{rtag}: model debe ser una cadena no vacía')
+            out['model'] = model.strip()
+        if 'effort' in entry:
+            effort = entry['effort']
+            if effort not in EFFORTS:
+                raise ValueError(f'{rtag}: effort debe ser uno de: {", ".join(EFFORTS)}')
+            out['effort'] = effort
+        normalized[role] = out
+    return normalized
+
+
+def _clone_profile(prof: dict) -> dict:
+    cloned = {k: v for k, v in prof.items() if k != 'agents'}
+    if 'agents' in prof:
+        cloned['agents'] = {role: dict(ov) for role, ov in prof['agents'].items()}
+    return cloned
+
+
 def _validate_profile_entry(name: str, prof: object) -> dict:
     tag = f'.microharness/config.json: profiles.{name}'
     if not isinstance(prof, dict):
         raise ValueError(f'{tag} debe ser un objeto')
-    unknown = sorted(set(prof) - {'status', 'model', 'effort'})
+    unknown = sorted(set(prof) - {'status', 'model', 'effort', 'agents'})
     if unknown:
         raise ValueError(f'{tag}: claves no admitidas: {", ".join(unknown)}')
     status = prof.get('status')
@@ -274,7 +368,10 @@ def _validate_profile_entry(name: str, prof: object) -> dict:
     effort = prof.get('effort')
     if effort not in EFFORTS:
         raise ValueError(f'{tag}: effort debe ser uno de: {", ".join(EFFORTS)}')
-    return {'status': status, 'model': model.strip(), 'effort': effort}
+    entry = {'status': status, 'model': model.strip(), 'effort': effort}
+    if 'agents' in prof:
+        entry['agents'] = _validate_agent_overrides(prof['agents'], f'{tag}.agents')
+    return entry
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -283,11 +380,19 @@ def parse_frontmatter(text: str) -> dict[str, str]:
         return {}
     fields: dict[str, str] = {}
     for line in match.group(1).splitlines():
+        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
+            continue
         if ':' not in line:
             continue
         key, _, value = line.partition(':')
         fields[key.strip()] = value.strip()
     return fields
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
 
 
 def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
@@ -302,7 +407,7 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
     seen: set[str] = set()
     new_lines: list[str] = []
     for line in lines:
-        if ':' in line:
+        if ':' in line and not line[0].isspace():
             key = line.partition(':')[0].strip()
             if key in updates:
                 new_lines.append(f'{key}: {updates[key]}')
@@ -315,22 +420,47 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
     return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
-def profile_status_for(model: str, effort: str, profiles: dict) -> str:
+def _effective_agent_runtime(base_model: str, base_effort: str,
+                             *override_layers: dict[str, dict[str, str]] | None) -> dict[str, dict[str, str]]:
+    runtime = {role: {'model': base_model, 'effort': base_effort} for role in AGENT_NAMES}
+    for layer in override_layers:
+        if not layer:
+            continue
+        for role, ov in layer.items():
+            if role not in runtime:
+                continue
+            if 'model' in ov:
+                runtime[role]['model'] = ov['model']
+            if 'effort' in ov:
+                runtime[role]['effort'] = ov['effort']
+    return runtime
+
+
+def profile_status_for(model: str, effort: str, profiles: dict,
+                       agent_runtime: dict[str, dict[str, str]] | None = None) -> str:
+    effective = agent_runtime if agent_runtime is not None else _effective_agent_runtime(model, effort)
     for prof in profiles.values():
-        if prof.get('model') == model and prof.get('effort') == effort and prof.get('status') == 'probado':
+        if prof.get('status') != 'probado':
+            continue
+        if prof.get('model') != model or prof.get('effort') != effort:
+            continue
+        expected = _effective_agent_runtime(prof['model'], prof['effort'], prof.get('agents'))
+        if effective == expected:
             return 'probado'
     return 'experimental'
 
 
 def config() -> dict:
-    # Configuración humana opcional junto a memory.json; fuente de verdad de model/effort.
+    # Configuración humana opcional junto a memory.json; fuente de verdad de model/effort y overrides por rol.
     path = MEMORY.parent / 'config.json'
     cfg = {
         'model': DEFAULT_MODEL,
         'effort': DEFAULT_EFFORT,
         'profile': DEFAULT_PROFILE_ID,
-        'profiles': {k: dict(v) for k, v in BUILTIN_PROFILES.items()},
+        'profiles': {k: _clone_profile(v) for k, v in BUILTIN_PROFILES.items()},
         'profile_status': 'probado',
+        'agents': {},
+        'agent_runtime': _effective_agent_runtime(DEFAULT_MODEL, DEFAULT_EFFORT),
         'agent_may_approve': True,
         'odd_max_retries': DEFAULT_ODD_MAX_RETRIES,
         'odd_rewrite_percent': DEFAULT_ODD_REWRITE_PERCENT,
@@ -338,6 +468,7 @@ def config() -> dict:
         'rdd_max_lines': DEFAULT_RDD_MAX_LINES,
     }
     data: dict = {}
+    top_agents: dict[str, dict[str, str]] = {}
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
@@ -346,7 +477,7 @@ def config() -> dict:
         if not isinstance(data, dict):
             raise ValueError('.microharness/config.json: debe ser un objeto JSON')
         allowed = {
-            'model', 'effort', 'profile', 'profiles', 'agent_may_approve',
+            'model', 'effort', 'profile', 'profiles', 'agents', 'agent_may_approve',
             'odd_max_retries', 'odd_rewrite_percent', 'rdd_max_files', 'rdd_max_lines',
             'metrics',
         }
@@ -359,6 +490,8 @@ def config() -> dict:
             raise ValueError(f'.microharness/config.json: effort debe ser uno de: {", ".join(EFFORTS)}')
         if 'profile' in data and not (isinstance(data['profile'], str) and data['profile'].strip()):
             raise ValueError('.microharness/config.json: profile debe ser una cadena no vacía')
+        if 'agents' in data:
+            top_agents = _validate_agent_overrides(data['agents'], '.microharness/config.json: agents')
         if 'agent_may_approve' in data and not isinstance(data['agent_may_approve'], bool):
             raise ValueError('.microharness/config.json: agent_may_approve debe ser un booleano')
         if 'metrics' in data:
@@ -380,7 +513,7 @@ def config() -> dict:
         if 'profiles' in data:
             if not isinstance(data['profiles'], dict) or not data['profiles']:
                 raise ValueError('.microharness/config.json: profiles debe ser un objeto no vacío')
-            merged = {k: dict(v) for k, v in BUILTIN_PROFILES.items()}
+            merged = {k: _clone_profile(v) for k, v in BUILTIN_PROFILES.items()}
             for name, prof in data['profiles'].items():
                 if not (isinstance(name, str) and name.strip()):
                     raise ValueError('.microharness/config.json: nombre de profile inválido')
@@ -405,7 +538,19 @@ def config() -> dict:
         cfg['effort'] = data['effort']
     else:
         cfg['effort'] = chosen['effort']
-    cfg['profile_status'] = profile_status_for(cfg['model'], cfg['effort'], profiles)
+    profile_agents = chosen.get('agents') or {}
+    merged_overrides: dict[str, dict[str, str]] = {}
+    for role in AGENT_NAMES:
+        ov: dict[str, str] = {}
+        if role in profile_agents:
+            ov.update(profile_agents[role])
+        if role in top_agents:
+            ov.update(top_agents[role])
+        if ov:
+            merged_overrides[role] = ov
+    cfg['agents'] = merged_overrides
+    cfg['agent_runtime'] = _effective_agent_runtime(cfg['model'], cfg['effort'], profile_agents, top_agents)
+    cfg['profile_status'] = profile_status_for(cfg['model'], cfg['effort'], profiles, cfg['agent_runtime'])
     return cfg
 
 
@@ -418,6 +563,7 @@ def runtime_alignment_errors(cfg: dict | None = None) -> list[str]:
     cfg = config() if cfg is None else cfg
     expected_model = cfg['model']
     expected_effort = cfg['effort']
+    agent_runtime = cfg.get('agent_runtime') or _effective_agent_runtime(expected_model, expected_effort)
     settings_path = ROOT / '.claude' / 'settings.json'
     agent_paths = {name: ROOT / '.claude' / 'agents' / f'{name}.md' for name in AGENT_NAMES}
     if not settings_path.is_file() and not any(p.is_file() for p in agent_paths.values()):
@@ -451,14 +597,122 @@ def runtime_alignment_errors(cfg: dict | None = None) -> list[str]:
         except OSError as err:
             errors.append(f'Alineación runtime: .claude/agents/{name}.md ilegible ({err})')
             continue
-        if fields.get('model') != expected_model:
+        role_model = agent_runtime[name]['model']
+        role_effort = agent_runtime[name]['effort']
+        if fields.get('model') != role_model:
             errors.append(
                 f"Alineación runtime: .claude/agents/{name}.md model={fields.get('model')!r} "
-                f'(esperado {expected_model!r} desde .microharness/config.json)')
-        if fields.get('effort') != expected_effort:
+                f'(esperado {role_model!r} desde .microharness/config.json)')
+        if fields.get('effort') != role_effort:
             errors.append(
                 f"Alineación runtime: .claude/agents/{name}.md effort={fields.get('effort')!r} "
-                f'(esperado {expected_effort!r} desde .microharness/config.json)')
+                f'(esperado {role_effort!r} desde .microharness/config.json)')
+    return errors
+
+
+def discover_skills() -> list[dict]:
+    """Inspecciona .claude/skills/*/SKILL.md (solo lectura) para doctor y diagnóstico."""
+    skills_dir = ROOT / '.claude' / 'skills'
+    if not skills_dir.is_dir():
+        return []
+    found: list[dict] = []
+    for entry in sorted(skills_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(('.', '__')):
+            continue
+        skill_md = entry / 'SKILL.md'
+        if not skill_md.is_file():
+            found.append({'dir': entry.name, 'present': False})
+            continue
+        try:
+            text = skill_md.read_text(encoding='utf-8')
+        except OSError:
+            found.append({'dir': entry.name, 'present': False})
+            continue
+        fields = parse_frontmatter(text)
+        found.append({
+            'dir': entry.name,
+            'present': True,
+            'name': _unquote_yaml_scalar(fields.get('name', '')),
+            'description': _unquote_yaml_scalar(fields.get('description', '')),
+            'argument_hint': _unquote_yaml_scalar(fields.get('argument-hint', '')) or None,
+            'disable_model_invocation': fields.get('disable-model-invocation', '').lower() == 'true',
+            'model': _unquote_yaml_scalar(fields.get('model', '')) or None,
+            'effort': _unquote_yaml_scalar(fields.get('effort', '')) or None,
+            'context': _unquote_yaml_scalar(fields.get('context', '')) or None,
+            'agent': _unquote_yaml_scalar(fields.get('agent', '')) or None,
+        })
+    return found
+
+
+def skill_validation_errors() -> list[str]:
+    """Valida contrato estructural y compatibilidad fail-closed de .claude/skills/*/SKILL.md."""
+    skills_dir = ROOT / '.claude' / 'skills'
+    if not skills_dir.is_dir():
+        return []
+    errors: list[str] = []
+    for entry in sorted(skills_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(('.', '__')):
+            continue
+        slug = entry.name
+        tag = f'Skill {slug}'
+        if not slug.isascii() or not SLUG_RE.fullmatch(slug):
+            errors.append(f'{tag}: nombre de directorio inválido (usa slug ASCII minúsculas y guiones)')
+        skill_md = entry / 'SKILL.md'
+        if not skill_md.is_file():
+            errors.append(f'{tag}: falta .claude/skills/{slug}/SKILL.md')
+            continue
+        try:
+            text = skill_md.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError) as err:
+            errors.append(f'{tag}: SKILL.md ilegible ({err})')
+            continue
+        match = FRONTMATTER_RE.match(text)
+        if not match:
+            errors.append(f'{tag}: falta frontmatter YAML (--- ... ---) en SKILL.md')
+            continue
+        fields = parse_frontmatter(text)
+        unknown = sorted(set(fields) - SKILL_FRONTMATTER_KEYS)
+        if unknown:
+            errors.append(f'{tag}: claves de frontmatter no admitidas: {", ".join(unknown)}')
+        name = _unquote_yaml_scalar(fields.get('name', '')).strip()
+        if not name:
+            errors.append(f'{tag}: falta clave name en frontmatter')
+        elif name != slug:
+            errors.append(f'{tag}: name={name!r} debe coincidir con el directorio {slug!r}')
+        desc = _unquote_yaml_scalar(fields.get('description', '')).strip()
+        if not desc:
+            errors.append(f'{tag}: falta clave description no vacía en frontmatter')
+        for bkey in SKILL_BOOL_KEYS:
+            if bkey in fields and fields[bkey].strip().lower() not in ('true', 'false'):
+                errors.append(f'{tag}: {bkey} debe ser true o false')
+        if 'effort' in fields:
+            eff = _unquote_yaml_scalar(fields['effort']).strip()
+            if eff not in EFFORTS:
+                errors.append(f'{tag}: effort={eff!r} inválido; usa uno de: {", ".join(EFFORTS)}')
+        if 'model' in fields and not _unquote_yaml_scalar(fields['model']).strip():
+            errors.append(f'{tag}: model no puede estar vacío')
+        if 'context' in fields:
+            ctx = _unquote_yaml_scalar(fields['context']).strip()
+            if ctx not in SKILL_CONTEXTS:
+                errors.append(f'{tag}: context={ctx!r} inválido; usa uno de: {", ".join(SKILL_CONTEXTS)}')
+        if 'agent' in fields:
+            ag = _unquote_yaml_scalar(fields['agent']).strip()
+            if ag not in AGENT_NAMES:
+                errors.append(
+                    f'{tag}: agent={ag!r} incompatible con pretool.py fail-closed '
+                    f'(usa uno de: {", ".join(AGENT_NAMES)})')
+        body = text[match.end():].strip()
+        if not body:
+            errors.append(f'{tag}: el cuerpo de SKILL.md no puede estar vacío')
+        for ref in sorted(set(SKILL_REF_RE.findall(body))):
+            cleaned = ref.rstrip('.,;:)]')
+            try:
+                norm_ref = normalized_rel(cleaned)
+            except ValueError:
+                errors.append(f'{tag}: referencia insegura {cleaned!r}')
+                continue
+            if not (entry / norm_ref).is_file():
+                errors.append(f'{tag}: referencia inexistente {norm_ref} en .claude/skills/{slug}/')
     return errors
 
 
@@ -607,6 +861,7 @@ def spec_fingerprint(path: Path, spec: dict) -> str:
 
 def _inline_paths_fallback():
     """Misma API que paths.py si el archivo aún no está en el árbol (fixtures/legacy)."""
+    import fnmatch
 
     def normalized_rel(raw: str) -> str:
         raw = raw.replace('\\', '/')
@@ -615,9 +870,31 @@ def _inline_paths_fallback():
             raise ValueError(f'Ruta insegura: {raw!r}')
         return str(path)
 
+    def _match_segments(r_parts: tuple[str, ...], p_parts: tuple[str, ...]) -> bool:
+        memo: dict[tuple[int, int], bool] = {}
+        nr, np = len(r_parts), len(p_parts)
+
+        def dp(i: int, j: int) -> bool:
+            key = (i, j)
+            if key in memo:
+                return memo[key]
+            if j == np:
+                res = i == nr
+            elif p_parts[j] == '**':
+                res = dp(i, j + 1) or (i < nr and dp(i + 1, j))
+            elif i < nr and fnmatch.fnmatchcase(r_parts[i], p_parts[j]):
+                res = dp(i + 1, j + 1)
+            else:
+                res = False
+            memo[key] = res
+            return res
+
+        return dp(0, 0)
+
     def path_allowed(relative: str, patterns: list[str], *, case_insensitive: bool = False) -> bool:
         relative = normalized_rel(relative)
         rel_cmp = relative.casefold() if case_insensitive else relative
+        r_parts = PurePosixPath(rel_cmp).parts
         for pattern in patterns:
             if not isinstance(pattern, str):
                 continue
@@ -626,9 +903,7 @@ def _inline_paths_fallback():
             except ValueError:
                 continue
             pat_cmp = pat.casefold() if case_insensitive else pat
-            if PurePosixPath(rel_cmp).match(pat_cmp):
-                return True
-            if pat_cmp.endswith('/**') and rel_cmp.startswith(pat_cmp[:-3] + '/'):
+            if _match_segments(r_parts, PurePosixPath(pat_cmp).parts):
                 return True
         return False
 
@@ -972,6 +1247,240 @@ def cmd_correct(message: str | None) -> None:
     print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
 
 
+def cmd_doctor(as_json: bool = False) -> int:
+    """Diagnóstico de solo lectura: config, modelos/perfiles, alineación runtime, skills, docs y memoria."""
+    errors: list[str] = []
+    cfg: dict | None = None
+    try:
+        cfg = config()
+    except ValueError as err:
+        errors.append(str(err))
+    if cfg is not None:
+        errors.extend(runtime_alignment_errors(cfg))
+    errors.extend(skill_validation_errors())
+    errors.extend(docs_placeholder_errors())
+    if MEMORY.is_file():
+        try:
+            errors.extend(memory_integrity(load(MEMORY)))
+        except (OSError, ValueError) as err:
+            errors.append(f'Memoria ilegible: {err}')
+    skills = discover_skills()
+    payload = {
+        'ok': not errors,
+        'version': __version__,
+        'profile': cfg['profile'] if cfg else None,
+        'profile_status': cfg['profile_status'] if cfg else None,
+        'model': cfg['model'] if cfg else None,
+        'effort': cfg['effort'] if cfg else None,
+        'agent_runtime': cfg['agent_runtime'] if cfg else {},
+        'builtin_profiles': sorted(BUILTIN_PROFILES),
+        'skills': skills,
+        'errors': errors,
+    }
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if not errors else 1
+    print(f'MicroSDD {__version__} · doctor')
+    if cfg is not None:
+        print(f"Perfil activo: {cfg['profile']} ({cfg['profile_status']}) -> "
+              f"{cfg['model']} / {cfg['effort']}")
+        for role in AGENT_NAMES:
+            rt = cfg['agent_runtime'][role]
+            print(f"  agente {role}: {rt['model']} / {rt['effort']}")
+        print('Perfiles integrados: ' + ', '.join(sorted(BUILTIN_PROFILES)))
+    if skills:
+        for sk in skills:
+            if not sk.get('present'):
+                print(f"  skill {sk['dir']}: falta SKILL.md")
+                continue
+            mode = 'on-demand' if sk.get('disable_model_invocation') else 'auto+manual'
+            extra = f" ({sk['model'] or 'hereda'}/{sk['effort'] or 'hereda'})"
+            print(f"  skill /{sk.get('name') or sk['dir']}: {mode}{extra}")
+    else:
+        print('Skills: (ninguna en .claude/skills/)')
+    if errors:
+        for err in errors:
+            print('ERROR:', err, file=sys.stderr)
+        return 1
+    print('OK: configuración, runtime, skills, docs y memoria coherentes.')
+    return 0
+
+
+def _symbol_doc(node: ast.AST) -> str | None:
+    doc = ast.get_docstring(node)
+    if not doc:
+        return None
+    for line in doc.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _symbol_callable(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict:
+    sig = f'({ast.unparse(node.args)})'
+    if node.returns is not None:
+        sig += f' -> {ast.unparse(node.returns)}'
+    entry: dict = {'name': node.name, 'signature': sig}
+    doc = _symbol_doc(node)
+    if doc:
+        entry['doc'] = doc
+    if isinstance(node, ast.AsyncFunctionDef):
+        entry['async'] = True
+    return entry
+
+
+def _symbol_class(node: ast.ClassDef) -> dict:
+    entry: dict = {'name': node.name}
+    bases = [ast.unparse(b) for b in node.bases]
+    if bases:
+        entry['bases'] = bases
+    doc = _symbol_doc(node)
+    if doc:
+        entry['doc'] = doc
+    fields: list[str] = []
+    methods: list[dict] = []
+    for item in node.body:
+        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+            name = item.target.id
+            if not name.startswith('_'):
+                fields.append(f'{name}: {ast.unparse(item.annotation)}')
+        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not item.name.startswith('_') or item.name == '__init__':
+                methods.append(_symbol_callable(item))
+    if fields:
+        entry['fields'] = fields
+    if methods:
+        entry['methods'] = methods
+    return entry
+
+
+def symbols_of(data: bytes, relative: str) -> dict | None:
+    """Extrae mapa compacto de clases y funciones públicas de nivel módulo (solo lectura)."""
+    tree = ast.parse(data, filename=relative)
+    classes: list[dict] = []
+    functions: list[dict] = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and not node.name.startswith('_'):
+            classes.append(_symbol_class(node))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
+            functions.append(_symbol_callable(node))
+    if not classes and not functions:
+        return None
+    entry: dict = {'path': relative}
+    if classes:
+        entry['classes'] = classes
+    if functions:
+        entry['functions'] = functions
+    return entry
+
+
+def _symbol_excluded(relative: str, base: str | None) -> bool:
+    rel_path = PurePosixPath(relative)
+    if base and base != '.':
+        try:
+            sub = rel_path.relative_to(PurePosixPath(base))
+        except ValueError:
+            return True
+        if not sub.parts:
+            return False  # Archivo pedido explícitamente nunca se excluye.
+        parts = sub.parts
+    else:
+        parts = rel_path.parts
+    for d in parts[:-1]:
+        if d.startswith('.') or d in SYMBOL_TEST_DIRS:
+            return True
+    name = parts[-1]
+    low = name.lower()
+    if name.startswith('.') or low in SYMBOL_TEST_FILES or low.startswith('test_') or low.endswith('_test.py'):
+        return True
+    return False
+
+
+def _symbol_listing(base: str, tracked: list[str] | None) -> list[str]:
+    if tracked is not None:
+        if base in ('', '.'):
+            candidates = list(tracked)
+        else:
+            prefix = base + '/'
+            candidates = [p for p in tracked if p == base or p.startswith(prefix)]
+        out: list[str] = []
+        for rel in candidates:
+            if not rel.lower().endswith('.py'):
+                continue
+            target = ROOT / rel
+            if target.is_symlink():
+                continue
+            if _symbol_excluded(rel, base):
+                continue
+            out.append(rel)
+        return out
+    start = ROOT if base in ('', '.') else ROOT / base
+    if start.is_symlink() and base in ('', '.'):
+        return []
+    if start.is_file():
+        rel = base
+        return [rel] if (rel.lower().endswith('.py') and not start.is_symlink()) else []
+    if not start.is_dir():
+        return []
+    out = []
+    for folder, dirs, files in os.walk(start):
+        dirs[:] = sorted(
+            d for d in dirs
+            if not d.startswith('.') and d not in SYMBOL_NOISE_DIRS
+            and not (Path(folder) / d).is_symlink()
+        )
+        for name in sorted(files):
+            if not name.lower().endswith('.py'):
+                continue
+            fpath = Path(folder) / name
+            if fpath.is_symlink():
+                continue
+            rel = fpath.relative_to(ROOT).as_posix()
+            if _symbol_excluded(rel, base):
+                continue
+            out.append(rel)
+    return out
+
+
+def symbols(paths: list[str] | None = None) -> dict:
+    """Genera mapa JSON compacto de la superficie pública Python (experimental, solo lectura)."""
+    bases: list[str] = []
+    if not paths:
+        bases = ['.']
+    else:
+        for raw in paths:
+            norm = normalized_rel(raw)
+            target = ROOT / norm
+            if not target.exists():
+                raise ValueError(f'No existe la ruta: {norm}')
+            bases.append(norm)
+    tracked: list[str] | None = None
+    try:
+        res = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, check=False)
+        if res.returncode == 0:
+            tracked = [os.fsdecode(b) for b in res.stdout.split(b'\x00') if b]
+    except OSError:
+        tracked = None
+    source = 'git' if tracked is not None else 'filesystem'
+    selected: set[str] = set()
+    for base in bases:
+        selected.update(_symbol_listing(base, tracked))
+    files: list[dict] = []
+    errors: list[dict] = []
+    for rel in sorted(selected):
+        target = ROOT / rel
+        try:
+            data = target.read_bytes()
+            entry = symbols_of(data, rel)
+            if entry is not None:
+                files.append(entry)
+        except FITNESS_ANALYSIS_ERRORS as err:
+            msg = getattr(err, 'strerror', None) or str(err)
+            errors.append({'path': rel, 'error': msg})
+    return {'source': source, 'files': files, 'errors': errors}
+
+
 def cmd_corrections(since: str) -> None:
     """Tasa de restauración en since..HEAD; solo lectura sobre un repo git."""
     log = git('log', '--format=%H\t%s', f'{since}..HEAD')
@@ -1229,6 +1738,7 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         return errors
     errors.extend(memory_integrity(memory))
     errors.extend(runtime_alignment_errors(cfg))
+    errors.extend(skill_validation_errors())
     if s.get('id') != slug or s.get('schema_version') != 1:
         errors.append('ID o versión de spec.json incorrectos')
     if s.get('state') not in STATES:
@@ -1849,30 +2359,59 @@ def git(*args: str) -> str:
     return result.stdout
 
 
+def _git_changed_paths() -> list[str]:
+    records, changed = iter(git('status', '--porcelain', '-z', '--untracked-files=all').split('\0')), []
+    for record in records:
+        if record:
+            changed.append(record[3:])
+            if 'R' in record[:2] or 'C' in record[:2]:
+                changed.append(next(records))  # ruta de origen
+    return changed
+
+
+def _release_slug(version: str) -> str:
+    if not RELEASE_VERSION_RE.fullmatch(version or ''):
+        raise ValueError(
+            f'Versión inválida {version!r}: usa X.Y.Z o X.Y.Z-rc.N (N >= 1).'
+        )
+    return 'release-v' + version.replace('.', '-')
+
+
+def _tag_exists(tag: str) -> bool:
+    return bool(git('tag', '--list', tag).strip())
+
+
+def _latest_final_tag() -> str | None:
+    tags = [t for t in git('tag', '--merged', 'HEAD', '--list', 'v*').split() if FINAL_TAG_RE.match(t)]
+    return max(tags, key=lambda t: tuple(map(int, FINAL_TAG_RE.match(t).groups())), default=None)
+
+
+def _classify_subject(subject: str) -> tuple[str, int]:
+    m = SUBJECT_RE.match(subject)
+    if m and m.group(3):
+        return 'Incompatible', 3
+    if m and m.group(1) == 'feat':
+        return 'Añadido', 2
+    if m and m.group(1) in ('fix', 'perf'):
+        return 'Corregido', 1
+    return 'Otros', 0
+
+
 def release_propose() -> None:
     if git('branch', '--show-current').strip() != 'main':
         raise ValueError('release propose exige la rama main.')
     busy = [p.parent.name for p in sorted((ROOT / 'spec').glob('*/spec.json')) if load(p).get('state') == 'proceso']
     if busy:
         raise ValueError(f'Hay tareas en proceso: {", ".join(busy)}.')
-    records, changed = iter(git('status', '--porcelain', '-z', '--untracked-files=all').split('\0')), []
-    for record in records:
-        if record:
-            changed.append(record[3:])
-            if 'R' in record[:2] or 'C' in record[:2]: changed.append(next(records))  # ruta de origen
+    changed = _git_changed_paths()
     outside = [p for p in changed if not p.startswith('spec/') and p not in ('.microharness/memory.json', '.microharness/memory.lock')]
     if outside:
         raise ValueError(f'Árbol con cambios fuera de spec/ y .microharness/memory.json: {", ".join(outside)}')
-    tags = [t for t in git('tag', '--merged', 'HEAD', '--list', 'v*').split() if FINAL_TAG_RE.match(t)]
-    base = max(tags, key=lambda t: tuple(map(int, FINAL_TAG_RE.match(t).groups())), default=None)
+    base = _latest_final_tag()
     subjects = git('log', '--reverse', '--format=%s', f'{base}..HEAD' if base else 'HEAD').splitlines()
     level, lines = 0, []  # 3 incompatible, 2 añadido, 1 corregido, 0 sin incremento
     for subject in subjects:
-        m = SUBJECT_RE.match(subject)
-        if m and m.group(3): group, rank = 'Incompatible', 3
-        elif m and m.group(1) == 'feat': group, rank = 'Añadido', 2
-        elif m and m.group(1) in ('fix', 'perf'): group, rank = 'Corregido', 1
-        else: group, rank = 'Otros', 0
+        group, rank = _classify_subject(subject)
         lines.append(f'{group}: {subject}')
         level = max(level, rank)
     if not level:
@@ -1890,6 +2429,130 @@ def release_propose() -> None:
     print(f'Último tag: {base or "(ninguno)"}')
     for line in lines: print(line)
     print(f'Versión propuesta: {version}')
+
+
+def _format_changelog_bullet(subject: str) -> str:
+    m = SUBJECT_RE.match(subject)
+    if not m:
+        return f'- {subject}'
+    scope = (m.group(2) or '')[1:-1]
+    desc = subject[m.end():].strip()
+    return f'- `{scope}`: {desc}' if scope else f'- {desc}'
+
+
+def _render_changelog_section(version: str, subjects: list[str]) -> str:
+    buckets: dict[str, list[str]] = {'Incompatible': [], 'Añadido': [], 'Corregido': [], 'Otros': []}
+    for subject in subjects:
+        if subject.startswith(('Merge pull request ', 'Merge branch ')):
+            continue
+        group, _ = _classify_subject(subject)
+        buckets[group].append(_format_changelog_bullet(subject))
+    today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    lines = [f'## [{version}] - {today}', '']
+    for group in ('Incompatible', 'Añadido', 'Corregido', 'Otros'):
+        if not buckets[group]:
+            continue
+        lines.append(f'### {group}')
+        lines.extend(buckets[group])
+        lines.append('')
+    if len(lines) == 2:
+        lines.extend(['### Otros', '- Sin entradas registradas', ''])
+    return '\n'.join(lines)
+
+
+def _bump_version_file(path: Path, pattern: re.Pattern[str], replacement: str) -> bool:
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding='utf-8')
+    updated, count = pattern.subn(replacement, text, count=1)
+    if count == 0:
+        raise ValueError(f'No se encontró patrón de versión en {path.relative_to(ROOT).as_posix()}.')
+    if updated != text:
+        path.write_text(updated, encoding='utf-8')
+    return True
+
+
+def release_prepare(version: str) -> None:
+    """Actualiza CHANGELOG.md y fuentes de versión para X.Y.Z[-rc.N] dentro de su tarea en proceso."""
+    slug = _release_slug(version)
+    if git('branch', '--show-current').strip() != 'main':
+        raise ValueError('release prepare exige la rama main.')
+    changed = _git_changed_paths()
+    allowed_prefixes = (f'spec/{slug}/',)
+    allowed_exact = {'.microharness/memory.json', '.microharness/memory.lock'}
+    outside = [p for p in changed if not p.startswith(allowed_prefixes) and p not in allowed_exact]
+    if outside:
+        raise ValueError(f'Árbol con cambios fuera de spec/{slug}/ y .microharness/memory.json: {", ".join(outside)}')
+    busy = sorted(p.parent.name for p in (ROOT / 'spec').glob('*/spec.json') if load(p).get('state') == 'proceso')
+    if busy != [slug]:
+        raise ValueError(
+            f'release prepare exige exactamente la tarea {slug} en proceso (actuales: {", ".join(busy) or "ninguna"}).'
+        )
+    tag = f'v{version}'
+    if _tag_exists(tag):
+        raise ValueError(f'El tag {tag} ya existe.')
+    changelog = ROOT / 'CHANGELOG.md'
+    if not changelog.is_file():
+        raise ValueError('Falta CHANGELOG.md en la raíz.')
+    cl_text = changelog.read_text(encoding='utf-8')
+    if re.search(rf'^## \[{re.escape(version)}\](?:\s|$)', cl_text, re.M):
+        raise ValueError(f'CHANGELOG.md ya contiene una sección para [{version}].')
+    base = _latest_final_tag()
+    subjects = git('log', '--reverse', '--format=%s', f'{base}..HEAD' if base else 'HEAD').splitlines()
+    section = _render_changelog_section(version, subjects)
+    marker = re.search(r'^## \[', cl_text, re.M)
+    if marker:
+        new_cl = cl_text[:marker.start()] + section + '\n' + cl_text[marker.start():]
+    else:
+        sep = '' if not cl_text or cl_text.endswith('\n\n') else ('\n' if cl_text.endswith('\n') else '\n\n')
+        new_cl = cl_text + sep + section
+    changelog.write_text(new_cl, encoding='utf-8')
+    updated = ['CHANGELOG.md']
+    if _bump_version_file(ROOT / '.microharness' / 'sdd.py',
+                           re.compile(r"^__version__ = '[^']*'", re.M), f"__version__ = '{version}'"):
+        updated.append('.microharness/sdd.py')
+    if _bump_version_file(ROOT / '.microharness' / 'metrics.py',
+                           re.compile(r"^HARNESS_VERSION = '[^']*'", re.M), f"HARNESS_VERSION = '{version}'"):
+        updated.append('.microharness/metrics.py')
+    if _bump_version_file(ROOT / 'pyproject.toml',
+                           re.compile(r'^version = "[^"]*"', re.M), f'version = "{version}"'):
+        updated.append('pyproject.toml')
+    print(f'Release {version} preparado ({", ".join(updated)}).')
+    print('Revisa CHANGELOG.md y las versiones, ejecuta las pruebas y haz commit antes de release tag.')
+
+
+def release_tag(version: str) -> None:
+    """Crea el tag anotado vX.Y.Z[-rc.N] tras cerrar la tarea release-v... sin hacer push."""
+    slug = _release_slug(version)
+    if git('branch', '--show-current').strip() != 'main':
+        raise ValueError('release tag exige la rama main.')
+    changed = _git_changed_paths()
+    if changed:
+        raise ValueError(f'release tag exige árbol limpio (pendientes: {", ".join(changed)}).')
+    busy = [p.parent.name for p in sorted((ROOT / 'spec').glob('*/spec.json')) if load(p).get('state') == 'proceso']
+    if busy:
+        raise ValueError(f'Hay tareas en proceso: {", ".join(busy)}.')
+    spec_path = ROOT / 'spec' / slug / 'spec.json'
+    if not spec_path.is_file():
+        raise ValueError(f'Falta spec/{slug}/spec.json.')
+    if load(spec_path).get('state') != 'terminado':
+        raise ValueError(f'La tarea {slug} debe estar en estado terminado.')
+    memory = load(MEMORY)
+    if not memory.get('tasks', {}).get(slug, {}).get('approvals', {}).get('close'):
+        raise ValueError(f'Falta aprobación close registrada para {slug} en memory.json.')
+    sdd_text = (ROOT / '.microharness' / 'sdd.py').read_text(encoding='utf-8')
+    m = re.search(r"^__version__ = '([^']*)'", sdd_text, re.M)
+    if not m or m.group(1) != version:
+        current = m.group(1) if m else '(ausente)'
+        raise ValueError(f'__version__ en .microharness/sdd.py ({current}) no coincide con {version}.')
+    tag = f'v{version}'
+    if _tag_exists(tag):
+        raise ValueError(f'El tag {tag} ya existe.')
+    git('tag', '-a', tag, '-m', f'MicroSDD {version}')
+    print(git('show', '--stat', tag).rstrip())
+    print('Comandos para publicar (requieren autorización humana explícita):')
+    print('  git push origin main')
+    print(f'  git push origin {tag}')
 
 
 def _configure_stdio_utf8() -> None:
@@ -1927,9 +2590,14 @@ def main() -> int:
     atc = sub.add_parser('allow-test-command'); atc.add_argument('tokens', nargs='+'); atc.add_argument('--evidence', required=True)
     sub.add_parser('commit-check').add_argument('message')
     rel = sub.add_parser('release')
-    rel.add_subparsers(dest='action', required=True).add_parser('propose')
+    rel_sub = rel.add_subparsers(dest='action', required=True)
+    rel_sub.add_parser('propose')
+    rel_sub.add_parser('prepare').add_argument('version')
+    rel_sub.add_parser('tag').add_argument('version')
     corr = sub.add_parser('correct'); corr.add_argument('message', nargs='?', default='')
     crep = sub.add_parser('corrections'); crep.add_argument('--since', required=True)
+    doc_p = sub.add_parser('doctor'); doc_p.add_argument('--json', action='store_true', dest='as_json')
+    sym_p = sub.add_parser('symbols'); sym_p.add_argument('paths', nargs='*', metavar='ruta')
     args = p.parse_args()
     try:
         if args.command in ('approve', 'seal', 'allow-test-command'):
@@ -1957,9 +2625,18 @@ def main() -> int:
                  progress=args.progress, discovery=args.discovery)
         elif args.command == 'allow-test-command': allow_test_command(args.tokens, args.evidence)
         elif args.command == 'commit-check': commit_check(args.message)
-        elif args.command == 'release': release_propose()
+        elif args.command == 'release':
+            if args.action == 'propose':
+                release_propose()
+            elif args.action == 'prepare':
+                release_prepare(args.version)
+            elif args.action == 'tag':
+                release_tag(args.version)
         elif args.command == 'correct': cmd_correct(args.message)
         elif args.command == 'corrections': cmd_corrections(args.since)
+        elif args.command == 'doctor': return cmd_doctor(as_json=args.as_json)
+        elif args.command == 'symbols':
+            print(json.dumps(symbols(args.paths), separators=(',', ':')))
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print('ERROR:', e, file=sys.stderr)

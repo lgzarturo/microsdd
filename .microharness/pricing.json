@@ -1,14 +1,28 @@
 {
   "version": "pricing/v1",
-  "fetchedAt": "2026-10-19T04:10:25Z",
+  "fetchedAt": "2026-11-28T00:00:00Z",
   "notes": [
-    "Anthropic figures copied from https://platform.claude.com/docs/en/about-claude/pricing on 2026-10-19 (UTC).",
+    "Anthropic figures verified against https://platform.claude.com/docs/en/about-claude/pricing and models/overview on 2026-11-28 (UTC).",
+    "Added claude-fable-5-2 ($8/$40 per MTok; cacheRead $0.20, cacheWrite5m $10, cacheWrite1h $16); claude-fable-5-1 retained for historical telemetry.",
     "Model IDs from https://platform.claude.com/docs/en/about-claude/models/overview (Claude API alias column).",
     "OpenAI figures copied from https://developers.openai.com/api/docs/pricing.md Standard short-context column on 2026-10-19 (UTC).",
     "OpenRouter per-model list prices and :free data/retention policy: pending — not copied in this PR.",
     "Haiku 5.5 has tiered long-context pricing; the ≤100k row is the default entry. See note on the >100k entry."
   ],
   "entries": [
+    {
+      "provider": "anthropic",
+      "modelId": "claude-fable-5-2",
+      "unit": "per_mtok",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.2,
+      "cacheWrite5m": 10,
+      "cacheWrite1h": 16,
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "fetchedAt": "2026-11-28T00:00:00Z",
+      "note": "Flagship frontier model (default effort: high; 1M context, 128K output)."
+    },
     {
       "provider": "anthropic",
       "modelId": "claude-fable-5-1",
@@ -20,7 +34,7 @@
       "cacheWrite1h": 20,
       "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
       "fetchedAt": "2026-10-19T04:10:25Z",
-      "note": null
+      "note": "Legacy predecessor to claude-fable-5-2; kept for historical telemetry."
     },
     {
       "provider": "anthropic",

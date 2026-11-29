@@ -1,11 +1,12 @@
 ---
 name: sdd-security
 description: Auditoría defensiva on-demand en tres capas (patrones, diff, pruebas); solo bajo solicitud explícita /sdd-security.
+argument-hint: "[slug | rutas]"
 disable-model-invocation: true
 ---
 Ejecuta una revisión defensiva del alcance indicado en: $ARGUMENTS
 
-**Disparador:** solo invocación explícita `/sdd-security` por el programador o el líder. No se ejecuta en cierre habitual, ni en hooks, ni en `sdd.py check`, ni en CI.
+**Disparador:** solo invocación explícita `/sdd-security` por el programador o el líder. No se ejecuta en cierre habitual, ni en hooks, ni en `sdd.py check`, ni en CI. Se ejecuta en línea con `lider` y delega capa 2 en `revisor` (sin `context: fork` sobre agentes ajenos como `Explore`, bloqueados por `pretool.py` fail-closed).
 
 **Límites (obligatorios):** no instales herramientas, no modifiques hooks, no alteres `.claude/settings.json`, no añadas pasos al instalador ni propongas jobs de CI. Este skill documenta y orienta; la ejecución de escáneres externos queda en manos del humano fuera de Claude Code (véase `references/herramientas-bloqueo.md`).
 
