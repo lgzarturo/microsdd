@@ -840,14 +840,6 @@ def run(event: dict) -> str | None:
             cfg = load_harness_config(event.get('cwd'))
         except ValueError as err:
             return str(err)
-        # ODD: Write sobre existente, o Edit/MultiEdit que cubre ≥ odd_rewrite_percent del disco.
-        if agent == 'implementador':
-            if tool == 'Write' and target.exists() and target.is_file():
-                return MSG_FULL_REWRITE
-            disk_file = base / rel
-            if is_near_full_rewrite(tool, inputs, disk_file if disk_file.is_file() else target,
-                                    cfg['odd_rewrite_percent']):
-                return MSG_FULL_REWRITE
         if agent in ('lider', 'autor') and cmp_rel.startswith(('docs/', 'spec/')):
             suffix = Path(rel).suffix.lower()
             if suffix in EXEC_EXTS:
@@ -869,6 +861,13 @@ def run(event: dict) -> str | None:
             claude_md_name = 'claude.md' if paths_casefold() else 'CLAUDE.md'
             if cmp_rel.startswith(('.claude/', 'docs/', 'spec/')) or cmp_rel == claude_md_name:
                 return 'El implementador no puede editar políticas, memoria o especificaciones.'
+            # ODD: Write sobre existente, o Edit/MultiEdit que cubre ≥ odd_rewrite_percent del disco.
+            if tool == 'Write' and target.exists() and target.is_file():
+                return MSG_FULL_REWRITE
+            disk_file = base / rel
+            if is_near_full_rewrite(tool, inputs, disk_file if disk_file.is_file() else target,
+                                    cfg['odd_rewrite_percent']):
+                return MSG_FULL_REWRITE
             root = base
             tasks = sorted(root.glob('spec/*/spec.json'))
             active = []

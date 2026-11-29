@@ -186,13 +186,13 @@ class SymbolMapTests(unittest.TestCase):
 
     def test_no_analizables(self):
         self._init_git({'bad.py': 'def (:\n', 'ok.py': 'def ok(): pass\n', 'borrado.py': 'def d(): pass\n'})
-        self._write('nul.py', b'x = "\x00"\n')
+        self._write('nulo.py', b'x = "\x00"\n')
         self._write('lat.py', b'\xff\xfe\n')
-        _git(self.root, 'add', 'nul.py', 'lat.py')
+        _git(self.root, 'add', 'nulo.py', 'lat.py')
         (self.root / 'borrado.py').unlink()
         out = sdd.symbols([])
         self.assertEqual([f['path'] for f in out['files']], ['ok.py'])
-        self.assertEqual([e['path'] for e in out['errors']], ['bad.py', 'borrado.py', 'lat.py', 'nul.py'])
+        self.assertEqual([e['path'] for e in out['errors']], ['bad.py', 'borrado.py', 'lat.py', 'nulo.py'])
         for e in out['errors']:
             self.assertTrue(e['error'])
             if e['path'] == 'borrado.py':
