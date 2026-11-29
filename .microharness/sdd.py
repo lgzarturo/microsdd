@@ -177,6 +177,11 @@ FITNESS_MEASURE_LIMITS = {'líneas': 'max_lines', 'parámetros': 'max_params', '
 # Nodos que suman 1 a la complejidad; por nombre porque ast.match_case no existe antes de Python 3.10.
 FITNESS_BRANCH_NODES = ('If', 'IfExp', 'For', 'AsyncFor', 'While', 'ExceptHandler', 'match_case')
 FITNESS_ANALYSIS_ERRORS = (OSError, SyntaxError, ValueError, RecursionError, MemoryError)
+SYMBOL_TEST_FILES = frozenset({'conftest.py'})
+SYMBOL_TEST_DIRS = frozenset({'tests', 'test'})
+SYMBOL_NOISE_DIRS = frozenset({
+    '__pycache__', 'node_modules', 'venv', 'env', 'site-packages', 'build', 'dist',
+})
 EMPTY_MEMORY = {
     'schema_version': 1,
     'project': {'observations': [], 'decisions': [], 'progress': [], 'discoveries': []},
@@ -1300,6 +1305,181 @@ def cmd_doctor(as_json: bool = False) -> int:
     return 0
 
 
+def _symbol_doc(node: ast.AST) -> str | None:
+    doc = ast.get_docstring(node)
+    if not doc:
+        return None
+    for line in doc.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _symbol_callable(node: ast.FunctionDef | ast.AsyncFunctionDef) -> dict:
+    sig = f'({ast.unparse(node.args)})'
+    if node.returns is not None:
+        sig += f' -> {ast.unparse(node.returns)}'
+    entry: dict = {'name': node.name, 'signature': sig}
+    doc = _symbol_doc(node)
+    if doc:
+        entry['doc'] = doc
+    if isinstance(node, ast.AsyncFunctionDef):
+        entry['async'] = True
+    return entry
+
+
+def _symbol_class(node: ast.ClassDef) -> dict:
+    entry: dict = {'name': node.name}
+    bases = [ast.unparse(b) for b in node.bases]
+    if bases:
+        entry['bases'] = bases
+    doc = _symbol_doc(node)
+    if doc:
+        entry['doc'] = doc
+    fields: list[str] = []
+    methods: list[dict] = []
+    for item in node.body:
+        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+            name = item.target.id
+            if not name.startswith('_'):
+                fields.append(f'{name}: {ast.unparse(item.annotation)}')
+        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not item.name.startswith('_') or item.name == '__init__':
+                methods.append(_symbol_callable(item))
+    if fields:
+        entry['fields'] = fields
+    if methods:
+        entry['methods'] = methods
+    return entry
+
+
+def symbols_of(data: bytes, relative: str) -> dict | None:
+    """Extrae mapa compacto de clases y funciones públicas de nivel módulo (solo lectura)."""
+    tree = ast.parse(data, filename=relative)
+    classes: list[dict] = []
+    functions: list[dict] = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and not node.name.startswith('_'):
+            classes.append(_symbol_class(node))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
+            functions.append(_symbol_callable(node))
+    if not classes and not functions:
+        return None
+    entry: dict = {'path': relative}
+    if classes:
+        entry['classes'] = classes
+    if functions:
+        entry['functions'] = functions
+    return entry
+
+
+def _symbol_excluded(relative: str, base: str | None) -> bool:
+    rel_path = PurePosixPath(relative)
+    if base and base != '.':
+        try:
+            sub = rel_path.relative_to(PurePosixPath(base))
+        except ValueError:
+            return True
+        if not sub.parts:
+            return False  # Archivo pedido explícitamente nunca se excluye.
+        parts = sub.parts
+    else:
+        parts = rel_path.parts
+    for d in parts[:-1]:
+        if d.startswith('.') or d in SYMBOL_TEST_DIRS:
+            return True
+    name = parts[-1]
+    low = name.lower()
+    if name.startswith('.') or low in SYMBOL_TEST_FILES or low.startswith('test_') or low.endswith('_test.py'):
+        return True
+    return False
+
+
+def _symbol_listing(base: str, tracked: list[str] | None) -> list[str]:
+    if tracked is not None:
+        if base in ('', '.'):
+            candidates = list(tracked)
+        else:
+            prefix = base + '/'
+            candidates = [p for p in tracked if p == base or p.startswith(prefix)]
+        out: list[str] = []
+        for rel in candidates:
+            if not rel.lower().endswith('.py'):
+                continue
+            target = ROOT / rel
+            if target.is_symlink():
+                continue
+            if _symbol_excluded(rel, base):
+                continue
+            out.append(rel)
+        return out
+    start = ROOT if base in ('', '.') else ROOT / base
+    if start.is_symlink() and base in ('', '.'):
+        return []
+    if start.is_file():
+        rel = base
+        return [rel] if (rel.lower().endswith('.py') and not start.is_symlink()) else []
+    if not start.is_dir():
+        return []
+    out = []
+    for folder, dirs, files in os.walk(start):
+        dirs[:] = sorted(
+            d for d in dirs
+            if not d.startswith('.') and d not in SYMBOL_NOISE_DIRS
+            and not (Path(folder) / d).is_symlink()
+        )
+        for name in sorted(files):
+            if not name.lower().endswith('.py'):
+                continue
+            fpath = Path(folder) / name
+            if fpath.is_symlink():
+                continue
+            rel = fpath.relative_to(ROOT).as_posix()
+            if _symbol_excluded(rel, base):
+                continue
+            out.append(rel)
+    return out
+
+
+def symbols(paths: list[str] | None = None) -> dict:
+    """Genera mapa JSON compacto de la superficie pública Python (experimental, solo lectura)."""
+    bases: list[str] = []
+    if not paths:
+        bases = ['.']
+    else:
+        for raw in paths:
+            norm = normalized_rel(raw)
+            target = ROOT / norm
+            if not target.exists():
+                raise ValueError(f'No existe la ruta: {norm}')
+            bases.append(norm)
+    tracked: list[str] | None = None
+    try:
+        res = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, check=False)
+        if res.returncode == 0:
+            tracked = [os.fsdecode(b) for b in res.stdout.split(b'\x00') if b]
+    except OSError:
+        tracked = None
+    source = 'git' if tracked is not None else 'filesystem'
+    selected: set[str] = set()
+    for base in bases:
+        selected.update(_symbol_listing(base, tracked))
+    files: list[dict] = []
+    errors: list[dict] = []
+    for rel in sorted(selected):
+        target = ROOT / rel
+        try:
+            data = target.read_bytes()
+            entry = symbols_of(data, rel)
+            if entry is not None:
+                files.append(entry)
+        except FITNESS_ANALYSIS_ERRORS as err:
+            msg = getattr(err, 'strerror', None) or str(err)
+            errors.append({'path': rel, 'error': msg})
+    return {'source': source, 'files': files, 'errors': errors}
+
+
 def cmd_corrections(since: str) -> None:
     """Tasa de restauración en since..HEAD; solo lectura sobre un repo git."""
     log = git('log', '--format=%H\t%s', f'{since}..HEAD')
@@ -2260,6 +2440,7 @@ def main() -> int:
     corr = sub.add_parser('correct'); corr.add_argument('message', nargs='?', default='')
     crep = sub.add_parser('corrections'); crep.add_argument('--since', required=True)
     doc_p = sub.add_parser('doctor'); doc_p.add_argument('--json', action='store_true', dest='as_json')
+    sym_p = sub.add_parser('symbols'); sym_p.add_argument('paths', nargs='*', metavar='ruta')
     args = p.parse_args()
     try:
         if args.command in ('approve', 'seal', 'allow-test-command'):
@@ -2291,6 +2472,8 @@ def main() -> int:
         elif args.command == 'correct': cmd_correct(args.message)
         elif args.command == 'corrections': cmd_corrections(args.since)
         elif args.command == 'doctor': return cmd_doctor(as_json=args.as_json)
+        elif args.command == 'symbols':
+            print(json.dumps(symbols(args.paths), separators=(',', ':')))
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print('ERROR:', e, file=sys.stderr)

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "symbol-map",
   "title": "Comando experimental symbols: mapa de solo lectura de la superficie pública Python",
-  "state": "pendiente",
+  "state": "terminado",
   "model": "claude-opus-5-5",
   "effort": "medium",
   "max_iterations": 3,
@@ -64,9 +64,9 @@
       "AC-15"
     ],
     "preconditions": [
-      "Rama feat/symbol-map en 23cec87 con .microharness/sdd.py en versión 1.5.3.",
-      "Suite en verde: 490 pruebas, 4 omitidas, con sh .microharness/python.sh -m unittest discover -s tests.",
-      "DEC-01 y DEC-02 confirmadas por el humano al aprobar la spec."
+      "Rama main en 96ef14f con .microharness/sdd.py en versión 1.7.0 (ciclo 1.8.0).",
+      "Suite en verde: 545 pruebas, 4 omitidas, con python -m unittest discover -s tests.",
+      "DEC-01=A y DEC-02=A confirmadas por el humano al aprobar."
     ]
   },
   "testing": {
@@ -81,7 +81,7 @@
         "tests"
       ]
     ],
-    "min_tests": 502,
+    "min_tests": 550,
     "protected_tests": [
       "tests/test_symbols.py"
     ],

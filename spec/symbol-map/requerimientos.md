@@ -6,9 +6,9 @@ Añadir `sdd.py symbols [ruta ...]`: un comando de solo lectura y bajo demanda q
 La hipótesis es que este mapa evita que un agente duplique abstracciones. **Esa hipótesis no está medida.** El comando queda marcado como experimental en la documentación, y usarlo como parte del flujo es una decisión posterior sobre datos. Esta tarea no afirma ningún beneficio.
 
 ## Precondiciones
-- Rama `feat/symbol-map` en `23cec87`, con `.microharness/sdd.py` en versión 1.5.3.
-- Suite en verde: 490 pruebas, 4 omitidas, con `sh .microharness/python.sh -m unittest discover -s tests` (ejecutada al especificar).
-- **DEC-01 y DEC-02 confirmadas por el humano al aprobar la spec.**
+- Rama `main` sobre `96ef14f` (versión base `1.7.0`, ciclo `1.8.0`).
+- Suite en verde: 545 pruebas, 4 omitidas, con `python -m unittest discover -s tests` (ejecutada al reactivar).
+- **DEC-01 (A) y DEC-02 (A) confirmadas por el humano al aprobar los 3 bloques de 1.8.0.**
 
 ## Decisiones pendientes del humano
 
@@ -151,7 +151,7 @@ En modo Git, `symbols n.py` con `n.py` sin rastrear da código 0 y `files` vací
 - Ninguno afirma beneficios ni contiene cifras de ahorro o latencia.
 - `tests/test_api_publica.py` pasa sin cambios.
 
-**AC-15, verificación.** `sh .microharness/python.sh .microharness/sdd.py check symbol-map --run` termina en `OK`, con al menos 502 pruebas (490 actuales más los 12 métodos de `tests/test_symbols.py`).
+**AC-15, verificación.** `python .microharness/sdd.py check symbol-map --run` termina en `OK`, con al menos 550 pruebas (545 actuales más los 12 métodos de `tests/test_symbols.py`).
 
 ## Fuera de alcance
 - Hooks de git, propagación a worktrees, detector de colisiones (`WorktreeCollisionGuard`) y `.base_head_sha`.

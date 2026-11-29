@@ -30,4 +30,4 @@ Requisito previo: DEC-01 y DEC-02 confirmadas. Interfaz para las pruebas: `sdd.s
 
 ## Verificación
 - [ ] T15 (AC-13, AC-14): comprobar con `git diff --stat` que solo cambian las cinco rutas de `allowed_paths`, y que los topes se respetan; `tests/test_api_publica.py` en verde sin cambios.
-- [ ] T16 (AC-01..AC-15): ejecutar `sh .microharness/python.sh .microharness/sdd.py check symbol-map --run`; salida `OK` con al menos 502 pruebas. No ejecutar el bench.
+- [ ] T16 (AC-01..AC-15): ejecutar `python .microharness/sdd.py check symbol-map --run`; salida `OK` con al menos 550 pruebas. No ejecutar el bench.

@@ -16,7 +16,7 @@ NOTE_EVIDENCE_CMD_RE = re.compile(r'--evidence\s+@note:[a-zA-Z0-9_-]+')
 GATED_SUBCOMMANDS = ('approve', 'seal', 'allow-test-command')
 SDD_ALLOWED = (
     'init', 'new', 'check', 'review', 'commit-check', 'note', 'release',
-    'correct', 'corrections', 'doctor', '--version', '--help',
+    'correct', 'corrections', 'doctor', 'symbols', '--version', '--help',
 )
 LAUNCHERS = (
     ['sh', '.microharness/python.sh'],

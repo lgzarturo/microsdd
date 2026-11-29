@@ -1,10 +1,117 @@
 {
   "schema_version": 1,
   "project": {
-    "observations": [],
+    "observations": [
+      {
+        "at": "2026-11-29T05:36:12+00:00",
+        "fact": "Programador aprueba symbol-map con DEC-01=A y DEC-02=A",
+        "evidence": "1. si, 2. si aprobados los 3 bloques para su implementacion",
+        "id": "n1",
+        "for_task": "symbol-map",
+        "for_phase": "spec",
+        "used_at": "2026-11-29T05:36:13+00:00"
+      }
+    ],
     "decisions": [],
     "progress": [],
     "discoveries": []
   },
-  "tasks": {}
+  "tasks": {
+    "symbol-map": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n1",
+          "at": "2026-11-29T05:36:13+00:00",
+          "fingerprint": "77afabe77c20553e8463931e0b8277541b6a399b58ba55b55f435e88a87b48ca"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "symbol-map completado y verificado bajo lease",
+          "at": "2026-11-29T05:40:40+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/symbol-map/testigo.md",
+        "sha256": "9237f95437728ecb823a9ca0b83ace2ae3162b5699bf6fb75741a2afb2dfb078",
+        "at": "2026-11-29T05:40:40+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_symbols.py": "42ae900873f9e9fdd014802e600340ab419f7e5382773891e1ce46603d6d7275"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "aac5f9bf8cd27618ff1b41f35a82ddccf7cb2048ffefc8f4b7f4b7d7e757e218",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-11-29T05:36:13+00:00",
+        "allowed_paths": [
+          ".microharness/sdd.py",
+          ".claude/hooks/pretool.py",
+          "tests/test_symbols.py",
+          "assets/arnes-completo.md",
+          "assets/proceso-versionado.md"
+        ],
+        "files": {
+          ".claude/hooks/pretool.py": "ba9057bfcd9e5a624a92b6e952db88a67baccb0ec81f93ef3e8a8dbe8ace3618",
+          ".microharness/sdd.py": "88fcb1e23c91c6acbc08f39302a9119e1d8eac779069bb5a6ed98033434714f5",
+          "assets/arnes-completo.md": "f4b8c0575801f06ad698af5ad35d97d1f4441f9f7c2731b2f9e2516b40b2b22a",
+          "assets/proceso-versionado.md": "340ddf734065292ffb82b9f1acb3801203c9d86e79a3a3f7f633bc623a8bbb88"
+        },
+        "digest": "93d71616e1d6895be518b903cd61376ceb1aa44c71cb2186fbb678a8c1bd95a8"
+      },
+      "events": [
+        {
+          "at": "2026-11-29T00:35:45+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-11-29T05:36:13+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-11-29T05:36:46+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "RED verificado: 12 metodos fallan por falta de implementacion de symbols y hook",
+          "files": [
+            "tests/test_symbols.py"
+          ]
+        },
+        {
+          "at": "2026-11-29T05:37:30+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "Re-sella test_symbols.py usando io.StringIO para captura de stdout/stderr",
+          "files": [
+            "tests/test_symbols.py"
+          ]
+        },
+        {
+          "at": "2026-11-29T05:39:17+00:00",
+          "event": "verificación",
+          "fingerprint": "aac5f9bf8cd27618ff1b41f35a82ddccf7cb2048ffefc8f4b7f4b7d7e757e218"
+        },
+        {
+          "at": "2026-11-29T05:39:29+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "AC-01..AC-15 verificados; 12 pruebas en test_symbols.py y suite completa (557 OK) en verde"
+        },
+        {
+          "at": "2026-11-29T05:40:40+00:00",
+          "event": "aprobación_close",
+          "by": "lider"
+        }
+      ],
+      "verification": {
+        "fingerprint": "aac5f9bf8cd27618ff1b41f35a82ddccf7cb2048ffefc8f4b7f4b7d7e757e218",
+        "at": "2026-11-29T05:39:17+00:00"
+      },
+      "sealed_assertions": {
+        "tests/test_symbols.py": 33
+      }
+    }
+  }
 }
