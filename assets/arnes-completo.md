@@ -2,7 +2,7 @@
 
 Material de consulta. El [README](../README.md) resume instalación y uso; este archivo detalla lanzador, flujo, archivos, `spec.json` y límites del MVP.
 
-Ver también: [proceso de versionado](proceso-versionado.md), [decisiones de diseño](decisiones-diseno.md), [eval de esfuerzo](eval-esfuerzo.md).
+Ver también: [guía de skills, flujo y modelos](guia-skills-y-flujo.md), [proceso de versionado](proceso-versionado.md), [decisiones de diseño](decisiones-diseno.md), [eval de esfuerzo](eval-esfuerzo.md).
 
 **CI:** `.github/workflows/tests.yml` ejecuta la suite en `push` a `main`, `pull_request` y `workflow_dispatch` (Python 3.12). En local: `python -m unittest discover -s tests` y, en el flujo de tarea, `sdd.py check --run`.
 
@@ -40,7 +40,7 @@ Tras un `check --run` exitoso, el arnés escribe `tasks.<slug>.verification` (`f
 
 `check` (con alcance, tarea no `terminado`) también rechaza: encogimiento neto de `.microharness/sdd.py` o `.claude/hooks/pretool.py` mayor a 100 líneas (salvo nota `rewrite-core` que nombre el archivo), líneas añadidas de alcance sobre `rdd_max_lines` (una `decision` no lo anula), y mezcla de cambio de `__version__` con rutas fuera de release. Los cuatro `docs/` no pueden ser solo «Pendiente de inspección.»
 
-`correct [mensaje]` y `corrections --since <rev>` son de solo lectura: clasifican un error hacia la capa más baja o miden la tasa de restauración en el historial.
+`correct [mensaje]`, `corrections --since <rev>` y `doctor [--json]` son de solo lectura: clasifican un error hacia la capa más baja, miden la tasa de restauración en el historial o diagnostican la coherencia de configuración, perfiles/overrides de modelo, alineación runtime, contrato de skills, `docs/` e integridad de memoria.
 
 ### Bloqueo si falta uv
 
@@ -73,39 +73,43 @@ Cómo proceder: lanza la sesión con `claude --agent lider`; delega el trabajo e
 
 ```text
 CLAUDE.md                    # Entrada corta al contexto común (en el destino: CLAUDE.microsdd.md)
-.claude/settings.json        # Líder predeterminado, Opus, esfuerzo y hook
+.claude/settings.json        # Líder predeterminado, modelo/esfuerzo base y hook PreToolUse
 .claude/agents/
   lider.md                   # Orquesta e interactúa con el humano
   autor.md                   # Define QUÉ / CÓMO / PASOS y spec.json
   implementador.md           # Pruebas y código mínimo
-  revisor.md                 # Dictamen independiente, sin herramientas de edición
-.claude/skills/sdd/SKILL.md  # Activación opcional /sdd
+  revisor.md                 # Dictamen independiente, sin herramientas de edición (disallowedTools)
+.claude/skills/sdd/SKILL.md  # Activación opcional /sdd (y /sdd status|on|off)
 .claude/skills/sdd-security/
-  SKILL.md                 # Auditoría opcional /sdd-security (tres capas)
+  SKILL.md                   # Auditoría opcional /sdd-security (tres capas, on-demand)
   references/
-    patrones-peligrosos.md # Patrones regex capa 1
-    herramientas-bloqueo.md # Guía humana; sin instalación desde el skill
+    patrones-peligrosos.md   # Patrones regex capa 1
+    herramientas-bloqueo.md  # Guía humana; sin instalación desde el skill
 docs/
-  AGENT.md                   # Qué aplicación es; estado observado
+  AGENT.md                   # Qué aplicación es; estado observado y tabla regla|capa|función
   arquitectura.md            # Módulos e invariantes comprobados
   convenciones.md            # Estilo, herramientas y reglas de ingeniería
   especificaciones.md        # Índice y contrato del flujo
-spec/<slug>/                 # Exactamente cuatro archivos por tarea
+spec/<slug>/                 # Cuatro archivos de contrato por tarea (+ testigo.md al cerrar)
   requerimientos.md          # QUÉ: EARS, AC y precondiciones
   plan.md                    # CÓMO: decisión técnica mínima
   tareas.md                  # PASOS: checklist con AC
   spec.json                  # Máquina de estado y política de ejecución
+  testigo.md                 # Evidencia quirúrgica sellada al aprobar cierre (generado)
 .microharness/
-  memory.json                # Estado operativo, decisiones, aprobaciones, hashes
-  config.json                # Opcional, humano: modelo y esfuerzo por defecto (no lo crea el instalador)
-  sdd.py                     # Puertas estructurales y ejecución de pruebas
-.claude/hooks/pretool.py     # Límites de Write/Edit/Bash según agente
-tests/test_sdd.py            # Pruebas unitarias del controlador
+  memory.json                # Estado operativo, decisiones, aprobaciones, recibos, sellos y hashes
+  config.json                # Opcional, humano: perfil, modelo/esfuerzo, overrides por rol y límites
+  sdd.py                     # Puertas estructurales, doctor, skills y ejecución de pruebas
+  paths.py                   # Normalización y matching de rutas compartido entre sdd.py y hook
+  python.sh / .ps1 / .cmd    # Lanzadores Python >=3.10 multiplataforma
+  metrics.py / pricing.json / bench.py  # Opcionales (--with-metrics): telemetría, precios y bench
+.claude/hooks/pretool.py     # Límites fail-closed de Write/Edit/Bash según agente (abstiene allow)
 pyproject.toml               # Paquete microsdd (solo para este repositorio; no se instala en el destino)
 src/microsdd/
   __init__.py
-  installer.py               # `microsdd install|uninstall|on|off|status` (stdlib; manifiesto único)
-tests/test_installer.py      # Pruebas del instalador
+  installer.py               # `microsdd install|uninstall|on|off|status|worktree` (stdlib; manifiesto único)
+  worktree.py                # Sincronización segura hacia git worktrees con memoria local
+tests/                       # Suite unittest del arnés, instalador, perfiles, skills y bench
 ```
 
 Los nombres de archivo del arnés y de `spec/<slug>/` son solo ASCII: `check` rechaza cualquier entrada de `spec/<slug>/` con un nombre no ASCII.
@@ -117,24 +121,31 @@ Los cuatro documentos generales nacen con **pendientes explícitos**, no con dat
 ## Flujo y máquina de estados
 
 ```text
-Programador -> LÍDER -> AUTOR -> spec/...
-                              |
-                    aprobación humana (spec)
-                              |
-               pendiente -> proceso
-                              |
-                         IMPLEMENTADOR
-                         pruebas + código
-                              |
-                           REVISOR
-                        check --run + AC
-                         /          \
-                  RECHAZADO        APROBADO
-                     |                |
-               corregir y          aprobación
-               repetir (<=3)        humana cierre
-                     |                |
-            agotar -> pendiente  terminado -> commit
+FASE 1 (única autorización humana)
+Programador -> LÍDER -> AUTOR -> spec/<slug>/ (4 archivos) -> check
+                                      |
+                       aprobación humana (spec)
+                       [fingerprint + recibo RDD]
+                                      |
+                             pendiente -> proceso
+
+FASE 2 (loop autónomo bajo lease; modo estricto si agent_may_approve: false)
+                                IMPLEMENTADOR
+                             pruebas + código (ODD/RDD)
+                                      |
+                             (opcional TDD: seal)
+                                      |
+                             check --run [verification]
+                                      |
+                                  REVISOR
+                                diff + AC
+                                 /        \
+                          RECHAZADO      APROBADO
+                             |              |
+                       corregir y     approve close
+                       repetir (<=3)  + testigo.md
+                             |              |
+                    agotar -> pendiente  terminado -> commit-check + commit
 ```
 
 **Estados únicos:** `pendiente`, `proceso`, `terminado`. No se agrega `blocked`, `rejected`, `in_review` ni `approved`. Las aprobaciones/rechazos son **eventos** en memoria. Una tarea nunca se cierra por `end_turn`, solo tras ambas aprobaciones y la puerta de pruebas. Máximo de 3 revisiones por tarea (valor configurable entre 1 y 3). Al agotarlo, vuelve a `pendiente` para decisión humana.
@@ -253,34 +264,47 @@ El comando `new` genera un ejemplo completo y editable con estos campos relevant
 
 `commands` y `mutation.command` son **arreglos de argumentos**, no cadenas shell; el verificador los ejecuta con `shell=False`. No puede determinar que un comando sea confiable: el líder debe verificarlo antes de ejecutar. `max_iterations` limita revisiones declaradas, no las llamadas internas al modelo, y `effort` es una preferencia consignada en la especificación; el runtime real lo configuran settings/frontmatter, no el JSON automáticamente.
 
-### Modelo y esfuerzo: `.microharness/config.json` (fuente de verdad)
+### Modelo, esfuerzo y overrides por rol: `.microharness/config.json` (fuente de verdad)
 
-Archivo opcional de configuración humana; el instalador no lo crea. Define el runtime efectivo y, desde 1.4.0, `check` e `install` lo hacen valer en settings y agentes.
+Archivo opcional de configuración humana; el instalador no lo crea. Define el runtime efectivo base y por rol; `check`, `doctor` e `install` lo hacen valer en `.claude/settings.json` y los cuatro agentes.
 
 ```json
 {
-  "profile": "opus-5-5-medium",
-  "model": "claude-opus-5-5",
-  "effort": "medium",
-  "profiles": {
-    "opus-5-5-medium": {
-      "status": "probado",
-      "model": "claude-opus-5-5",
-      "effort": "medium"
-    }
+  "profile": "hybrid-opus-sonnet",
+  "agents": {
+    "revisor": { "model": "claude-fable-5-2", "effort": "high" }
   }
 }
 ```
 
 - `model`: cadena no vacía. `effort`: `low`|`medium`|`high`|`xhigh`|`max`.
-- `profile` / `profiles`: perfil activo y catálogo; cada perfil exige `status` (`probado`|`experimental`), `model` y `effort`. Built-in: solo `opus-5-5-medium` está **probado** (el protocolo de `assets/eval-esfuerzo.md` no se ha ejecutado).
-- Si falta el archivo o las claves, se usa ese default probado.
-- `new` copia `model`/`effort`; si el runtime no es probado, añade `profile_status: "experimental"`.
-- `check` exige: (1) `spec.model` = configurado (salvo `terminado`); (2) `.claude/settings.json` (`model`, `effortLevel`) y frontmatter de los cuatro agentes alineados con la config. `spec.effort` solo debe ser un nivel válido.
-- El instalador aplica modelo/esfuerzo del `config.json` del destino (o defaults) al crear/fusionar settings y al alinear el frontmatter de agentes.
-- Id de modelo canónico en el repo: `claude-opus-5-5` (`DEFAULT_MODEL` en `sdd.py`).
+- `profile` / `profiles`: perfil activo y catálogo; cada perfil exige `status` (`probado`|`experimental`), `model`, `effort` y admite `agents` opcional.
+- `agents`: overrides opcionales por rol (`lider`, `autor`, `implementador`, `revisor`), cada uno con `model` y/o `effort`. Precedencia: base del perfil → `model`/`effort` top-level → `profile.agents` → `agents` top-level.
+- **Catálogo integrado (línea activa Claude noviembre 2026):**
+  - `opus-5-5-medium` (**probado**, default): `claude-opus-5-5` / `medium`.
+  - `opus-5-5-high` (`experimental`): `claude-opus-5-5` / `high`.
+  - `fable-5-2-high` (`experimental`): `claude-fable-5-2` / `high`.
+  - `sonnet-5-5-high` (`experimental`): `claude-sonnet-5-5` / `high`.
+  - `sonnet-5-5-medium` (`experimental`): `claude-sonnet-5-5` / `medium`.
+  - `haiku-5-5-medium` (`experimental`): `claude-haiku-5-5` / `medium`.
+  - `hybrid-opus-sonnet` (`experimental`): base `claude-opus-5-5`/`medium`, `implementador` en `claude-sonnet-5-5`/`high`, `revisor` en `claude-opus-5-5`/`high`.
+  - `hybrid-fable-opus` (`experimental`): base `claude-opus-5-5`/`medium`, `autor` y `revisor` en `claude-fable-5-2`/`high`.
+- Si falta `.microharness/config.json` o las claves, se usa `opus-5-5-medium`. Cualquier combinación o override distinto a un perfil `probado` recibe `profile_status: "experimental"` en `new`.
+- `check` y `doctor` exigen: (1) `spec.model` = modelo base configurado (salvo `terminado`); (2) `.claude/settings.json` (`model`, `effortLevel`) alineado con el runtime base y frontmatter de los cuatro agentes alineado con su runtime efectivo por rol; (3) contrato válido de todas las skills en `.claude/skills/*/SKILL.md`.
+- El instalador aplica el runtime base y por rol del `config.json` del destino (o defaults) al crear/fusionar settings y frontmatter de agentes, y `uninstall` reconoce esos archivos alineados sin falsos conflictos.
+- Detalle de diseño, precios y estrategia de skills: [guía de skills, flujo y modelos](guia-skills-y-flujo.md).
 
 Las tareas en `pendiente` o `proceso` fallarán `check` hasta actualizar su `spec.model`; ese cambio altera la huella y exige reaprobarla.
+
+### Contrato de skills (`.claude/skills/*/SKILL.md`)
+
+`sdd.py check` y `sdd.py doctor` validan cada subdirectorio de `.claude/skills/` cuando existe:
+
+- Directorio con slug ASCII y `SKILL.md` con frontmatter YAML (`--- ... ---`) y cuerpo no vacío.
+- `name` obligatorio e idéntico al nombre de la carpeta; `description` obligatoria no vacía.
+- Solo claves admitidas de Claude Code (`name`, `description`, `argument-hint`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, `model`, `effort`, `context`, `agent`, `hooks`).
+- Si declara `agent:`, debe ser uno de `lider`, `autor`, `implementador` o `revisor` (compatibilidad con `.claude/hooks/pretool.py` fail-closed).
+- Toda referencia `references/<archivo>` citada en el cuerpo debe existir dentro del directorio de la skill.
 
 ### EARS, SDD, RDD, ODD
 
@@ -349,7 +373,11 @@ No agregues más agentes, estado ni pasos hasta observar fallas repetibles.
 ## Fuentes
 
 - Guía proporcionada `prompting-opus-5-5-2026-10-11.md` (prompting, esfuerzo, progreso, guardas, exploración).
+- https://platform.claude.com/docs/en/about-claude/models/overview
+- https://platform.claude.com/docs/en/about-claude/pricing
+- https://platform.claude.com/docs/en/build-with-claude/effort
 - https://platform.claude.com/docs/es/build-with-claude/prompt-engineering/prompting-claude-opus-5-5
+- https://code.claude.com/docs/en/skills
 - https://code.claude.com/docs/en/sub-agents
 - https://code.claude.com/docs/en/settings
 - https://code.claude.com/docs/en/memory

@@ -31,7 +31,7 @@ __version__ = '1.7.0'
 SUBJECT_RE = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?: ')
 FINAL_TAG_RE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 LOCK_TIMEOUT = 10.0
-DEFAULT_MODEL = 'claude-opus-5-5'  # único id confirmado en el repo; no inventar otros
+DEFAULT_MODEL = 'claude-opus-5-5'  # perfil default probado; catálogo activo abajo
 DEFAULT_EFFORT = 'medium'
 DEFAULT_PROFILE_ID = 'opus-5-5-medium'
 DEFAULT_ODD_MAX_RETRIES = 3
@@ -40,16 +40,68 @@ DEFAULT_RDD_MAX_FILES = 20
 DEFAULT_RDD_MAX_LINES = 500
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 PROFILE_STATUSES = ('probado', 'experimental')
-# Solo el default está verificado en la práctica (eval-esfuerzo.md no ejecutado).
+# Solo opus-5-5-medium está verificado en la práctica (eval-esfuerzo.md no ejecutado).
+# Catálogo alineado con los modelos activos de Claude (noviembre 2026):
+# Fable 5.2 (default high), Opus 5.5 (default medium), Sonnet 5.5 (default high), Haiku 5.5 (default medium).
 BUILTIN_PROFILES = {
     DEFAULT_PROFILE_ID: {
         'status': 'probado',
         'model': DEFAULT_MODEL,
         'effort': DEFAULT_EFFORT,
     },
+    'opus-5-5-high': {
+        'status': 'experimental',
+        'model': 'claude-opus-5-5',
+        'effort': 'high',
+    },
+    'fable-5-2-high': {
+        'status': 'experimental',
+        'model': 'claude-fable-5-2',
+        'effort': 'high',
+    },
+    'sonnet-5-5-high': {
+        'status': 'experimental',
+        'model': 'claude-sonnet-5-5',
+        'effort': 'high',
+    },
+    'sonnet-5-5-medium': {
+        'status': 'experimental',
+        'model': 'claude-sonnet-5-5',
+        'effort': 'medium',
+    },
+    'haiku-5-5-medium': {
+        'status': 'experimental',
+        'model': 'claude-haiku-5-5',
+        'effort': 'medium',
+    },
+    'hybrid-opus-sonnet': {
+        'status': 'experimental',
+        'model': 'claude-opus-5-5',
+        'effort': 'medium',
+        'agents': {
+            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
+            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+        },
+    },
+    'hybrid-fable-opus': {
+        'status': 'experimental',
+        'model': 'claude-opus-5-5',
+        'effort': 'medium',
+        'agents': {
+            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+        },
+    },
 }
 AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
 FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+SKILL_FRONTMATTER_KEYS = frozenset({
+    'name', 'description', 'argument-hint', 'disable-model-invocation',
+    'user-invocable', 'allowed-tools', 'model', 'effort', 'context', 'agent', 'hooks',
+})
+SKILL_BOOL_KEYS = frozenset({'disable-model-invocation', 'user-invocable'})
+SKILL_CONTEXTS = ('fork', 'inline')
+SKILL_REF_RE = re.compile(r'references/[A-Za-z0-9._/-]+')
 NOTE_EVIDENCE_MAX_AGE_S = 1800
 NOTE_REF_RE = re.compile(r'^@note:([a-zA-Z0-9_-]+)$')
 NOTE_IN_CMD_RE = re.compile(r'@note:[a-zA-Z0-9_-]+')
@@ -258,11 +310,47 @@ def _positive_int(data: dict, key: str, lo: int, hi: int) -> None:
         raise ValueError(f'.microharness/config.json: {key} debe ser un entero entre {lo} y {hi}')
 
 
+def _validate_agent_overrides(raw: object, tag: str) -> dict[str, dict[str, str]]:
+    if not isinstance(raw, dict):
+        raise ValueError(f'{tag} debe ser un objeto por rol ({", ".join(AGENT_NAMES)})')
+    unknown_roles = sorted(set(raw) - set(AGENT_NAMES))
+    if unknown_roles:
+        raise ValueError(f'{tag}: roles no admitidos: {", ".join(unknown_roles)}')
+    normalized: dict[str, dict[str, str]] = {}
+    for role, entry in raw.items():
+        rtag = f'{tag}.{role}'
+        if not isinstance(entry, dict) or not entry:
+            raise ValueError(f'{rtag} debe ser un objeto con model y/o effort')
+        unknown_keys = sorted(set(entry) - {'model', 'effort'})
+        if unknown_keys:
+            raise ValueError(f'{rtag}: claves no admitidas: {", ".join(unknown_keys)}')
+        out: dict[str, str] = {}
+        if 'model' in entry:
+            model = entry['model']
+            if not (isinstance(model, str) and model.strip()):
+                raise ValueError(f'{rtag}: model debe ser una cadena no vacía')
+            out['model'] = model.strip()
+        if 'effort' in entry:
+            effort = entry['effort']
+            if effort not in EFFORTS:
+                raise ValueError(f'{rtag}: effort debe ser uno de: {", ".join(EFFORTS)}')
+            out['effort'] = effort
+        normalized[role] = out
+    return normalized
+
+
+def _clone_profile(prof: dict) -> dict:
+    cloned = {k: v for k, v in prof.items() if k != 'agents'}
+    if 'agents' in prof:
+        cloned['agents'] = {role: dict(ov) for role, ov in prof['agents'].items()}
+    return cloned
+
+
 def _validate_profile_entry(name: str, prof: object) -> dict:
     tag = f'.microharness/config.json: profiles.{name}'
     if not isinstance(prof, dict):
         raise ValueError(f'{tag} debe ser un objeto')
-    unknown = sorted(set(prof) - {'status', 'model', 'effort'})
+    unknown = sorted(set(prof) - {'status', 'model', 'effort', 'agents'})
     if unknown:
         raise ValueError(f'{tag}: claves no admitidas: {", ".join(unknown)}')
     status = prof.get('status')
@@ -274,7 +362,10 @@ def _validate_profile_entry(name: str, prof: object) -> dict:
     effort = prof.get('effort')
     if effort not in EFFORTS:
         raise ValueError(f'{tag}: effort debe ser uno de: {", ".join(EFFORTS)}')
-    return {'status': status, 'model': model.strip(), 'effort': effort}
+    entry = {'status': status, 'model': model.strip(), 'effort': effort}
+    if 'agents' in prof:
+        entry['agents'] = _validate_agent_overrides(prof['agents'], f'{tag}.agents')
+    return entry
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -283,11 +374,19 @@ def parse_frontmatter(text: str) -> dict[str, str]:
         return {}
     fields: dict[str, str] = {}
     for line in match.group(1).splitlines():
+        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
+            continue
         if ':' not in line:
             continue
         key, _, value = line.partition(':')
         fields[key.strip()] = value.strip()
     return fields
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
 
 
 def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
@@ -302,7 +401,7 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
     seen: set[str] = set()
     new_lines: list[str] = []
     for line in lines:
-        if ':' in line:
+        if ':' in line and not line[0].isspace():
             key = line.partition(':')[0].strip()
             if key in updates:
                 new_lines.append(f'{key}: {updates[key]}')
@@ -315,22 +414,47 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
     return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
-def profile_status_for(model: str, effort: str, profiles: dict) -> str:
+def _effective_agent_runtime(base_model: str, base_effort: str,
+                             *override_layers: dict[str, dict[str, str]] | None) -> dict[str, dict[str, str]]:
+    runtime = {role: {'model': base_model, 'effort': base_effort} for role in AGENT_NAMES}
+    for layer in override_layers:
+        if not layer:
+            continue
+        for role, ov in layer.items():
+            if role not in runtime:
+                continue
+            if 'model' in ov:
+                runtime[role]['model'] = ov['model']
+            if 'effort' in ov:
+                runtime[role]['effort'] = ov['effort']
+    return runtime
+
+
+def profile_status_for(model: str, effort: str, profiles: dict,
+                       agent_runtime: dict[str, dict[str, str]] | None = None) -> str:
+    effective = agent_runtime if agent_runtime is not None else _effective_agent_runtime(model, effort)
     for prof in profiles.values():
-        if prof.get('model') == model and prof.get('effort') == effort and prof.get('status') == 'probado':
+        if prof.get('status') != 'probado':
+            continue
+        if prof.get('model') != model or prof.get('effort') != effort:
+            continue
+        expected = _effective_agent_runtime(prof['model'], prof['effort'], prof.get('agents'))
+        if effective == expected:
             return 'probado'
     return 'experimental'
 
 
 def config() -> dict:
-    # Configuración humana opcional junto a memory.json; fuente de verdad de model/effort.
+    # Configuración humana opcional junto a memory.json; fuente de verdad de model/effort y overrides por rol.
     path = MEMORY.parent / 'config.json'
     cfg = {
         'model': DEFAULT_MODEL,
         'effort': DEFAULT_EFFORT,
         'profile': DEFAULT_PROFILE_ID,
-        'profiles': {k: dict(v) for k, v in BUILTIN_PROFILES.items()},
+        'profiles': {k: _clone_profile(v) for k, v in BUILTIN_PROFILES.items()},
         'profile_status': 'probado',
+        'agents': {},
+        'agent_runtime': _effective_agent_runtime(DEFAULT_MODEL, DEFAULT_EFFORT),
         'agent_may_approve': True,
         'odd_max_retries': DEFAULT_ODD_MAX_RETRIES,
         'odd_rewrite_percent': DEFAULT_ODD_REWRITE_PERCENT,
@@ -338,6 +462,7 @@ def config() -> dict:
         'rdd_max_lines': DEFAULT_RDD_MAX_LINES,
     }
     data: dict = {}
+    top_agents: dict[str, dict[str, str]] = {}
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
@@ -346,7 +471,7 @@ def config() -> dict:
         if not isinstance(data, dict):
             raise ValueError('.microharness/config.json: debe ser un objeto JSON')
         allowed = {
-            'model', 'effort', 'profile', 'profiles', 'agent_may_approve',
+            'model', 'effort', 'profile', 'profiles', 'agents', 'agent_may_approve',
             'odd_max_retries', 'odd_rewrite_percent', 'rdd_max_files', 'rdd_max_lines',
             'metrics',
         }
@@ -359,6 +484,8 @@ def config() -> dict:
             raise ValueError(f'.microharness/config.json: effort debe ser uno de: {", ".join(EFFORTS)}')
         if 'profile' in data and not (isinstance(data['profile'], str) and data['profile'].strip()):
             raise ValueError('.microharness/config.json: profile debe ser una cadena no vacía')
+        if 'agents' in data:
+            top_agents = _validate_agent_overrides(data['agents'], '.microharness/config.json: agents')
         if 'agent_may_approve' in data and not isinstance(data['agent_may_approve'], bool):
             raise ValueError('.microharness/config.json: agent_may_approve debe ser un booleano')
         if 'metrics' in data:
@@ -380,7 +507,7 @@ def config() -> dict:
         if 'profiles' in data:
             if not isinstance(data['profiles'], dict) or not data['profiles']:
                 raise ValueError('.microharness/config.json: profiles debe ser un objeto no vacío')
-            merged = {k: dict(v) for k, v in BUILTIN_PROFILES.items()}
+            merged = {k: _clone_profile(v) for k, v in BUILTIN_PROFILES.items()}
             for name, prof in data['profiles'].items():
                 if not (isinstance(name, str) and name.strip()):
                     raise ValueError('.microharness/config.json: nombre de profile inválido')
@@ -405,7 +532,19 @@ def config() -> dict:
         cfg['effort'] = data['effort']
     else:
         cfg['effort'] = chosen['effort']
-    cfg['profile_status'] = profile_status_for(cfg['model'], cfg['effort'], profiles)
+    profile_agents = chosen.get('agents') or {}
+    merged_overrides: dict[str, dict[str, str]] = {}
+    for role in AGENT_NAMES:
+        ov: dict[str, str] = {}
+        if role in profile_agents:
+            ov.update(profile_agents[role])
+        if role in top_agents:
+            ov.update(top_agents[role])
+        if ov:
+            merged_overrides[role] = ov
+    cfg['agents'] = merged_overrides
+    cfg['agent_runtime'] = _effective_agent_runtime(cfg['model'], cfg['effort'], profile_agents, top_agents)
+    cfg['profile_status'] = profile_status_for(cfg['model'], cfg['effort'], profiles, cfg['agent_runtime'])
     return cfg
 
 
@@ -418,6 +557,7 @@ def runtime_alignment_errors(cfg: dict | None = None) -> list[str]:
     cfg = config() if cfg is None else cfg
     expected_model = cfg['model']
     expected_effort = cfg['effort']
+    agent_runtime = cfg.get('agent_runtime') or _effective_agent_runtime(expected_model, expected_effort)
     settings_path = ROOT / '.claude' / 'settings.json'
     agent_paths = {name: ROOT / '.claude' / 'agents' / f'{name}.md' for name in AGENT_NAMES}
     if not settings_path.is_file() and not any(p.is_file() for p in agent_paths.values()):
@@ -451,14 +591,122 @@ def runtime_alignment_errors(cfg: dict | None = None) -> list[str]:
         except OSError as err:
             errors.append(f'Alineación runtime: .claude/agents/{name}.md ilegible ({err})')
             continue
-        if fields.get('model') != expected_model:
+        role_model = agent_runtime[name]['model']
+        role_effort = agent_runtime[name]['effort']
+        if fields.get('model') != role_model:
             errors.append(
                 f"Alineación runtime: .claude/agents/{name}.md model={fields.get('model')!r} "
-                f'(esperado {expected_model!r} desde .microharness/config.json)')
-        if fields.get('effort') != expected_effort:
+                f'(esperado {role_model!r} desde .microharness/config.json)')
+        if fields.get('effort') != role_effort:
             errors.append(
                 f"Alineación runtime: .claude/agents/{name}.md effort={fields.get('effort')!r} "
-                f'(esperado {expected_effort!r} desde .microharness/config.json)')
+                f'(esperado {role_effort!r} desde .microharness/config.json)')
+    return errors
+
+
+def discover_skills() -> list[dict]:
+    """Inspecciona .claude/skills/*/SKILL.md (solo lectura) para doctor y diagnóstico."""
+    skills_dir = ROOT / '.claude' / 'skills'
+    if not skills_dir.is_dir():
+        return []
+    found: list[dict] = []
+    for entry in sorted(skills_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(('.', '__')):
+            continue
+        skill_md = entry / 'SKILL.md'
+        if not skill_md.is_file():
+            found.append({'dir': entry.name, 'present': False})
+            continue
+        try:
+            text = skill_md.read_text(encoding='utf-8')
+        except OSError:
+            found.append({'dir': entry.name, 'present': False})
+            continue
+        fields = parse_frontmatter(text)
+        found.append({
+            'dir': entry.name,
+            'present': True,
+            'name': _unquote_yaml_scalar(fields.get('name', '')),
+            'description': _unquote_yaml_scalar(fields.get('description', '')),
+            'argument_hint': _unquote_yaml_scalar(fields.get('argument-hint', '')) or None,
+            'disable_model_invocation': fields.get('disable-model-invocation', '').lower() == 'true',
+            'model': _unquote_yaml_scalar(fields.get('model', '')) or None,
+            'effort': _unquote_yaml_scalar(fields.get('effort', '')) or None,
+            'context': _unquote_yaml_scalar(fields.get('context', '')) or None,
+            'agent': _unquote_yaml_scalar(fields.get('agent', '')) or None,
+        })
+    return found
+
+
+def skill_validation_errors() -> list[str]:
+    """Valida contrato estructural y compatibilidad fail-closed de .claude/skills/*/SKILL.md."""
+    skills_dir = ROOT / '.claude' / 'skills'
+    if not skills_dir.is_dir():
+        return []
+    errors: list[str] = []
+    for entry in sorted(skills_dir.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(('.', '__')):
+            continue
+        slug = entry.name
+        tag = f'Skill {slug}'
+        if not slug.isascii() or not SLUG_RE.fullmatch(slug):
+            errors.append(f'{tag}: nombre de directorio inválido (usa slug ASCII minúsculas y guiones)')
+        skill_md = entry / 'SKILL.md'
+        if not skill_md.is_file():
+            errors.append(f'{tag}: falta .claude/skills/{slug}/SKILL.md')
+            continue
+        try:
+            text = skill_md.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError) as err:
+            errors.append(f'{tag}: SKILL.md ilegible ({err})')
+            continue
+        match = FRONTMATTER_RE.match(text)
+        if not match:
+            errors.append(f'{tag}: falta frontmatter YAML (--- ... ---) en SKILL.md')
+            continue
+        fields = parse_frontmatter(text)
+        unknown = sorted(set(fields) - SKILL_FRONTMATTER_KEYS)
+        if unknown:
+            errors.append(f'{tag}: claves de frontmatter no admitidas: {", ".join(unknown)}')
+        name = _unquote_yaml_scalar(fields.get('name', '')).strip()
+        if not name:
+            errors.append(f'{tag}: falta clave name en frontmatter')
+        elif name != slug:
+            errors.append(f'{tag}: name={name!r} debe coincidir con el directorio {slug!r}')
+        desc = _unquote_yaml_scalar(fields.get('description', '')).strip()
+        if not desc:
+            errors.append(f'{tag}: falta clave description no vacía en frontmatter')
+        for bkey in SKILL_BOOL_KEYS:
+            if bkey in fields and fields[bkey].strip().lower() not in ('true', 'false'):
+                errors.append(f'{tag}: {bkey} debe ser true o false')
+        if 'effort' in fields:
+            eff = _unquote_yaml_scalar(fields['effort']).strip()
+            if eff not in EFFORTS:
+                errors.append(f'{tag}: effort={eff!r} inválido; usa uno de: {", ".join(EFFORTS)}')
+        if 'model' in fields and not _unquote_yaml_scalar(fields['model']).strip():
+            errors.append(f'{tag}: model no puede estar vacío')
+        if 'context' in fields:
+            ctx = _unquote_yaml_scalar(fields['context']).strip()
+            if ctx not in SKILL_CONTEXTS:
+                errors.append(f'{tag}: context={ctx!r} inválido; usa uno de: {", ".join(SKILL_CONTEXTS)}')
+        if 'agent' in fields:
+            ag = _unquote_yaml_scalar(fields['agent']).strip()
+            if ag not in AGENT_NAMES:
+                errors.append(
+                    f'{tag}: agent={ag!r} incompatible con pretool.py fail-closed '
+                    f'(usa uno de: {", ".join(AGENT_NAMES)})')
+        body = text[match.end():].strip()
+        if not body:
+            errors.append(f'{tag}: el cuerpo de SKILL.md no puede estar vacío')
+        for ref in sorted(set(SKILL_REF_RE.findall(body))):
+            cleaned = ref.rstrip('.,;:)]')
+            try:
+                norm_ref = normalized_rel(cleaned)
+            except ValueError:
+                errors.append(f'{tag}: referencia insegura {cleaned!r}')
+                continue
+            if not (entry / norm_ref).is_file():
+                errors.append(f'{tag}: referencia inexistente {norm_ref} en .claude/skills/{slug}/')
     return errors
 
 
@@ -972,6 +1220,65 @@ def cmd_correct(message: str | None) -> None:
     print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
 
 
+def cmd_doctor(as_json: bool = False) -> int:
+    """Diagnóstico de solo lectura: config, modelos/perfiles, alineación runtime, skills, docs y memoria."""
+    errors: list[str] = []
+    cfg: dict | None = None
+    try:
+        cfg = config()
+    except ValueError as err:
+        errors.append(str(err))
+    if cfg is not None:
+        errors.extend(runtime_alignment_errors(cfg))
+    errors.extend(skill_validation_errors())
+    errors.extend(docs_placeholder_errors())
+    if MEMORY.is_file():
+        try:
+            errors.extend(memory_integrity(load(MEMORY)))
+        except (OSError, ValueError) as err:
+            errors.append(f'Memoria ilegible: {err}')
+    skills = discover_skills()
+    payload = {
+        'ok': not errors,
+        'version': __version__,
+        'profile': cfg['profile'] if cfg else None,
+        'profile_status': cfg['profile_status'] if cfg else None,
+        'model': cfg['model'] if cfg else None,
+        'effort': cfg['effort'] if cfg else None,
+        'agent_runtime': cfg['agent_runtime'] if cfg else {},
+        'builtin_profiles': sorted(BUILTIN_PROFILES),
+        'skills': skills,
+        'errors': errors,
+    }
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if not errors else 1
+    print(f'MicroSDD {__version__} · doctor')
+    if cfg is not None:
+        print(f"Perfil activo: {cfg['profile']} ({cfg['profile_status']}) -> "
+              f"{cfg['model']} / {cfg['effort']}")
+        for role in AGENT_NAMES:
+            rt = cfg['agent_runtime'][role]
+            print(f"  agente {role}: {rt['model']} / {rt['effort']}")
+        print('Perfiles integrados: ' + ', '.join(sorted(BUILTIN_PROFILES)))
+    if skills:
+        for sk in skills:
+            if not sk.get('present'):
+                print(f"  skill {sk['dir']}: falta SKILL.md")
+                continue
+            mode = 'on-demand' if sk.get('disable_model_invocation') else 'auto+manual'
+            extra = f" ({sk['model'] or 'hereda'}/{sk['effort'] or 'hereda'})"
+            print(f"  skill /{sk.get('name') or sk['dir']}: {mode}{extra}")
+    else:
+        print('Skills: (ninguna en .claude/skills/)')
+    if errors:
+        for err in errors:
+            print('ERROR:', err, file=sys.stderr)
+        return 1
+    print('OK: configuración, runtime, skills, docs y memoria coherentes.')
+    return 0
+
+
 def cmd_corrections(since: str) -> None:
     """Tasa de restauración en since..HEAD; solo lectura sobre un repo git."""
     log = git('log', '--format=%H\t%s', f'{since}..HEAD')
@@ -1229,6 +1536,7 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         return errors
     errors.extend(memory_integrity(memory))
     errors.extend(runtime_alignment_errors(cfg))
+    errors.extend(skill_validation_errors())
     if s.get('id') != slug or s.get('schema_version') != 1:
         errors.append('ID o versión de spec.json incorrectos')
     if s.get('state') not in STATES:
@@ -1930,6 +2238,7 @@ def main() -> int:
     rel.add_subparsers(dest='action', required=True).add_parser('propose')
     corr = sub.add_parser('correct'); corr.add_argument('message', nargs='?', default='')
     crep = sub.add_parser('corrections'); crep.add_argument('--since', required=True)
+    doc_p = sub.add_parser('doctor'); doc_p.add_argument('--json', action='store_true', dest='as_json')
     args = p.parse_args()
     try:
         if args.command in ('approve', 'seal', 'allow-test-command'):
@@ -1960,6 +2269,7 @@ def main() -> int:
         elif args.command == 'release': release_propose()
         elif args.command == 'correct': cmd_correct(args.message)
         elif args.command == 'corrections': cmd_corrections(args.since)
+        elif args.command == 'doctor': return cmd_doctor(as_json=args.as_json)
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print('ERROR:', e, file=sys.stderr)

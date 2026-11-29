@@ -23,12 +23,14 @@ Comprobación rápida (misma semántica en todas las plataformas):
 ```bash
 uv --version
 python .microharness/sdd.py --version
+python .microharness/sdd.py doctor
 python .microharness/sdd.py --help
 ```
 
 ```powershell
 uv --version
 python .microharness\sdd.py --version
+python .microharness\sdd.py doctor
 .\.microharness\python.ps1 .microharness\sdd.py --help
 ```
 
@@ -59,7 +61,7 @@ Tras instalar, versiona con `git add` explícito (nunca `git add .`) e inicia se
 claude --agent lider --model claude-opus-5-5 --effort medium
 ```
 
-(Modelo y esfuerzo: `.microharness/config.json` es la fuente de verdad; el instalador y `sdd.py check` alinean settings/frontmatter. Default probado: `claude-opus-5-5` + `medium`.)
+(Modelo, esfuerzo y overrides por rol: `.microharness/config.json` es la fuente de verdad; `microsdd install` los aplica y `sdd.py doctor` / `check` validan settings, frontmatter de agentes y skills. Default probado: `claude-opus-5-5` + `medium`; catálogo integrado para la línea activa Claude 5.5 / Fable 5.2.)
 
 ### Activar, desactivar y consultar
 
@@ -79,16 +81,18 @@ Sin manifiesto, `on`/`off`/`uninstall` fallan con código 1. Tras `on`/`off`, re
 2. Encarga el trabajo al líder (`/sdd …` o una petición concreta).
 3. Flujo: líder → autor → (aprobación de spec) → implementador → revisor → cierre. Tú apruebas la spec en lenguaje natural. Con `agent_may_approve` (default **true**) **solo el líder** registra tu cita en `note` y ejecuta `approve … spec` / `allow-test-command` con `--evidence @note:<id>`; tras ese lease, `seal` y `approve … close` son autónomos del líder (sin nueva interrupción). El hook deniega esos subcomandos a autor, implementador y roles ausentes. No puede demostrar que la frase la escribiste tú. Modo estricto: `{"agent_may_approve": false}` en `.microharness/config.json`.
 
-### Modelo, ODD y RDD (`config.json`)
+### Modelo, perfiles por rol, ODD y RDD (`config.json`)
 
 | Clave | Default | Efecto |
 |---|---|---|
-| `model` / `effort` / `profile` / `profiles` | `claude-opus-5-5` / `medium` / `opus-5-5-medium` / built-in probado | Fuente de verdad del runtime. `check` valida settings + frontmatter; `install` los aplica. Solo el perfil default está **probado**; otros → `experimental`. |
+| `model` / `effort` / `profile` / `profiles` | `claude-opus-5-5` / `medium` / `opus-5-5-medium` / catálogo Claude 5.5 + Fable 5.2 | Fuente de verdad del runtime. `doctor` y `check` validan settings + frontmatter + skills; `install` los aplica. Perfiles integrados: `opus-5-5-medium` (**probado**), `opus-5-5-high`, `fable-5-2-high`, `sonnet-5-5-high`, `sonnet-5-5-medium`, `haiku-5-5-medium`, `hybrid-opus-sonnet`, `hybrid-fable-opus` (**experimentales**). |
+| `agents` | `{}` (hereda base) | Overrides opcionales por rol (`lider`, `autor`, `implementador`, `revisor`) con `model` y/o `effort` (p. ej. `autor`/`revisor` en `claude-fable-5-2` o `implementador` en `claude-sonnet-5-5`). |
 | `odd_max_retries` | 3 | Tras fallos de pruebas/análisis, `note --fact … --evidence '<stack>' --for-task <slug> --for-phase odd-retry` cuenta reintentos; al llegar al límite detiene y registra. |
 | `odd_rewrite_percent` | 80 | Si `old_string`(s) de Edit/MultiEdit cubren ≥ N% del archivo en disco, el hook lo deniega igual que un Write de reescritura. |
 | `rdd_max_files` | 20 | Kill switch: deniega más ediciones si se superarían N archivos distintos del recibo. |
 | `rdd_max_lines` | 500 | Kill switch de líneas: **defensa global del implementador** (aplica aunque `method.optional` no incluya RDD). Acumula un conteo **aproximado** por tarea en `.microharness/rdd_runtime.json` (no versionado; `init`/`limpiar_arnes` lo borran). |
 
+- **Skills integradas y contrato:** `/sdd` (flujo completo y `/sdd status|on|off`) y `/sdd-security` (auditoría defensiva en 3 capas solo bajo demanda, `disable-model-invocation: true`). `sdd.py doctor` y `sdd.py check` validan automáticamente toda skill en `.claude/skills/*/SKILL.md` (frontmatter permitido, `name` ↔ carpeta, `references/` existentes y compatibilidad fail-closed con `pretool.py`). Guía completa: [assets/guia-skills-y-flujo.md](assets/guia-skills-y-flujo.md).
 - Progreso / descubrimientos: `note --progress '…' --evidence '…'` y `note --discovery '…' --evidence '…'` → `project.progress` / `project.discoveries`.
 - Al aprobar la spec se genera un **recibo RDD** (`tasks.<slug>.receipt`) con digest y hashes del alcance; el hook **exige** ese recibo (fail-closed: sin memoria, sin recibo, digest inválido o `config.json` corrupto → deniega; no hay fallback al `scope` de la spec). Rechaza rutas fuera del recibo (matching compartido con `sdd.py` vía `.microharness/paths.py`; en Windows case-insensitive; se sigue el destino real de symlinks).
 - Si el hook no deniega, **se abstiene** (no emite `permissionDecision: allow`); Claude Code aplica sus permisos nativos. Comandos shell no parseables (`$`, backticks, etc.) se deniegan.
@@ -101,11 +105,12 @@ Flujo completo, archivos, máquina de estados y `spec.json`: [assets/arnes-compl
 | Documento | Contenido |
 |---|---|
 | [assets/arnes-completo.md](assets/arnes-completo.md) | Lanzador, archivos, flujo, ciclo operativo, `spec.json`, obligaciones y fuentes |
+| [assets/guia-skills-y-flujo.md](assets/guia-skills-y-flujo.md) | Análisis e implementación de mejoras en skills, flujo de trabajo y modelos actuales (Claude 5.5 / Fable 5.2) |
 | [assets/windows-worktrees.md](assets/windows-worktrees.md) | Windows, PowerShell y `worktree sync` |
 | [assets/proceso-versionado.md](assets/proceso-versionado.md) | SemVer, API pública, instalación, releases |
 | [assets/decisiones-diseno.md](assets/decisiones-diseno.md) | Decisiones de diseño y fuentes |
-| [assets/eval-esfuerzo.md](assets/eval-esfuerzo.md) | Protocolo medium vs high (no ejecutado) |
-| [assets/aprobacion-firmada-futuro.md](assets/aprobacion-firmada-futuro.md) | Aprobación firmada (futuro; no implementada en 1.1.2) |
+| [assets/eval-esfuerzo.md](assets/eval-esfuerzo.md) | Protocolo de evaluación de esfuerzo y modelos (no ejecutado) |
+| [assets/aprobacion-firmada-futuro.md](assets/aprobacion-firmada-futuro.md) | Aprobación firmada (trabajo futuro; no implementada) |
 
 ## 5. Licencia
 

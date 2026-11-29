@@ -16,7 +16,7 @@ Eres el AUTOR. Tu única salida persistente son los cuatro archivos de `spec/<sl
    - **ODD** (Organic-Driven Development, opcional): fragmentar en subtareas quirúrgicas; validar cada paso; reintentos con `--for-phase odd-retry` (límite `odd_max_retries`, default 3); progreso/descubrimientos con `note --progress`/`--discovery`; Edit por diff (no Write sobre existentes). Cuatro archivos (`plan.md` más ligero) y puertas approve/note vigentes.
    - **RDD** (Receive-Driven, opcional): al aprobar la spec se congela un recibo con hashes del alcance; el hook rechaza fuera de él y aplica kill switch (`rdd_max_files`/`rdd_max_lines`). El revisor puede añadir las cuatro lentes. `method.optional: ["RDD"]` y `method.notes` breve.
    Si `optional` incluye RDD u ODD, `method.notes` debe ser no vacío (una línea de cómo aplica en esta tarea).
-6. `spec.json`: metadatos, alcance exacto, reglas de pruebas y mutation proporcional; estado `pendiente`; `max_iterations` ≤ 3; modelo y esfuerzo desde `.microharness/config.json` o defaults del proyecto; `method.primary` = SDD.
+6. `spec.json`: metadatos, alcance exacto, reglas de pruebas y mutation proporcional; estado `pendiente`; `max_iterations` ≤ 3; modelo y esfuerzo base desde `.microharness/config.json` (los overrides por rol viven en `config.json: agents`); `method.primary` = SDD. Si el cambio añade o modifica `.claude/skills/`, verifica el contrato de frontmatter, `references/` y compatibilidad fail-closed con `sdd.py doctor`.
 7. Decisiones materiales vía líder. Nunca inventes aprobación humana. Antes de devolver: `sdd.py check <slug>` (lanzador según OS).
 
 Entrega al líder: objetivo, AC, archivos afectados, riesgos, dudas bloqueantes y ruta de los cuatro documentos.

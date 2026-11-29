@@ -41,12 +41,12 @@ Ninguna fuente se reproduce aquí; la redacción es propia y las citas se limita
 - **Evidencia:** `validate` (rango de `max_iterations`) y `review` (escalado al agotar intentos) en `.microharness/sdd.py`; `.claude/agents/lider.md` puntos 5 y 9.
 - **Fuente:** [GUÍA «Ejecuciones agénticas desatendidas»]; [PROYECTO]: la guía limita continuaciones automáticas en agentes sin humano, mientras que MicroSDD limita revisiones completas en un flujo interactivo, por lo que no incorpora un párrafo para que el agente siga sin detenerse.
 
-### D-04 · Esfuerzo `medium` explícito y perfiles de modelo
+### D-04 · Esfuerzo `medium` explícito, catálogo de modelos actuales y overrides por rol
 
-- **Decisión:** el modelo y el esfuerzo por defecto se declaran en `.microharness/config.json` (fuente de verdad); si falta, valen el perfil built-in **probado** `opus-5-5-medium` (`claude-opus-5-5` + `medium`). Los perfiles llevan `status` `probado`|`experimental`. `check` exige que `.claude/settings.json` y el frontmatter de los cuatro agentes coincidan con la config; el instalador los genera/aplica desde ella. `spec.json` debe coincidir en `model` (salvo `terminado`); si el runtime no es probado, `new` añade `profile_status: "experimental"`.
-- **Motivo:** evitar la falsa configuración (etiqueta en config distinta del runtime); permitir cambio de modelo de forma explícita y trazable sin fingir evidencia de perfiles no medidos.
-- **Evidencia:** `config()`, `runtime_alignment_errors`, `new` y `validate` en `.microharness/sdd.py`; aplicación en `src/microsdd/installer.py`; único perfil `probado` built-in; protocolo de medición no ejecutado en `assets/eval-esfuerzo.md`.
-- **Fuente:** [GUÍA «Calibra el esfuerzo»]; [PROYECTO]: agnóstico en el mecanismo, opinado en el default.
+- **Decisión:** el modelo, esfuerzo y overrides por rol (`agents`) se declaran en `.microharness/config.json` (fuente de verdad); si falta, vale el perfil built-in **probado** `opus-5-5-medium` (`claude-opus-5-5` + `medium`). El catálogo integrado cubre la línea activa de Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) y dos perfiles híbridos (`hybrid-opus-sonnet`, `hybrid-fable-opus`), todos `experimental` hasta contar con medición empírica. `check` y `doctor` exigen que `.claude/settings.json` y el frontmatter de los cuatro agentes coincidan con su runtime efectivo; el instalador los aplica desde `config.json`. `spec.json` debe coincidir en `model` base (salvo `terminado`); si el runtime efectivo no es `probado`, `new` añade `profile_status: "experimental"`.
+- **Motivo:** evitar la falsa configuración (etiqueta en config distinta del runtime), aprovechar la línea actual de modelos (incluido el patrón *Advisor*/especialización por rol) sin fingir evidencia de perfiles no medidos.
+- **Evidencia:** `BUILTIN_PROFILES`, `config()`, `runtime_alignment_errors`, `cmd_doctor`, `new` y `validate` en `.microharness/sdd.py`; `target_agent_runtimes` y `payload_with_runtime` en `src/microsdd/installer.py`; precios en `.microharness/pricing.json`; protocolo de medición en `assets/eval-esfuerzo.md`.
+- **Fuente:** [GUÍA «Calibra el esfuerzo»]; documentación oficial `platform.claude.com/docs/en/about-claude/models/overview` y `/effort` (noviembre 2026); [PROYECTO]: agnóstico en el mecanismo, opinado en el default.
 
 ### D-05 · Solo biblioteca estándar de Python
 
@@ -115,5 +115,26 @@ Ninguna fuente se reproduce aquí; la redacción es propia y las citas se limita
 
 - **Decisión:** se aceptan como límites intencionales del MVP que la aprobación es una declaración registrada que no autentica al humano, que no hay sandbox obligatorio, que no hay validación semántica automática de los criterios de aceptación, ni control de costos por agente, ni comparador histórico de benchmarks.
 - **Motivo:** mantener el arnés pequeño y no presentar como controles de seguridad lo que solo son contratos procedimentales.
-- **Evidencia:** comentario y mensaje final de `approve` en `.microharness/sdd.py`; docstring del módulo; sección 7 y «Limitaciones conocidas» de `README.md`.
+- **Evidencia:** comentario y mensaje final de `approve` en `.microharness/sdd.py`; docstring del módulo; sección «Qué se obliga y qué NO» y «Limitaciones conocidas» de `assets/arnes-completo.md`.
 - **Fuente:** [README 0.1].
+
+### D-15 · Loop autónomo bajo lease y testigo quirúrgico (1.5.0)
+
+- **Decisión:** con `agent_may_approve: true` (default), la única autorización humana obligatoria es `approve <slug> spec` (vía `@note:<id>` por `lider`). Esa aprobación activa un *lease* ligado al `spec_fingerprint` congelado y al recibo RDD; mientras no derive la spec, `lider` ejecuta `seal` y `approve <slug> close` de forma autónoma y genera `spec/<slug>/testigo.md` sellado en memoria. Si la spec cambia, el lease se revoca. En modo estricto (`agent_may_approve: false`), todas las fases exigen terminal humana con TTY.
+- **Motivo:** reducir interrupciones redundantes sin relajar el contrato aprobado ni perder trazabilidad criptográfica al cierre.
+- **Evidencia:** `has_active_spec_lease`, `maybe_require_human_terminal` y `write_witness` en `.microharness/sdd.py`; `.claude/agents/lider.md` puntos 3–6; `.claude/skills/sdd/SKILL.md`; `tests/test_lease_autonomo.py`.
+- **Fuente:** [PROYECTO].
+
+### D-16 · Endurecimiento fail-closed y abstención de `allow` (1.7.0)
+
+- **Decisión:** el hook `.claude/hooks/pretool.py` falla cerrado ante memoria ausente/corrupta, recibo RDD inválido o ausente (sin fallback a `scope.allowed_paths`), `config.json` corrupto, agente no reconocido o comando shell no parseable (`$`, backticks, etc.). Cuando la política no deniega, el hook se **abstiene** (stdout vacío; nunca emite `permissionDecision: allow`), delegando en los permisos nativos de Claude Code. El matching de rutas se unifica en `.microharness/paths.py`.
+- **Motivo:** evitar que un fallo de parsing, un archivo corrupto o un `allow` implícito eludan permisos del entorno o desalineen el hook respecto a `sdd.py`.
+- **Evidencia:** `.claude/hooks/pretool.py`, `.microharness/paths.py`, `diff_files`/`tracked_files` en `.microharness/sdd.py`, `tests/test_core_hardening_170.py`.
+- **Fuente:** [PROYECTO]; [CLAUDE CODE] (hooks).
+
+### D-17 · Contrato determinista de skills y compatibilidad fail-closed
+
+- **Decisión:** toda skill en `.claude/skills/<slug>/SKILL.md` se valida automáticamente en `sdd.py check` y `sdd.py doctor` (`skill_validation_errors`): directorio ASCII, frontmatter YAML con claves admitidas de Claude Code (`name` ↔ carpeta, `description`, `argument-hint`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, `model`, `effort`, `context`, `agent`, `hooks`), referencias `references/` existentes en disco y, si declara `agent:`, restricción a los 4 roles MicroSDD (evitando bloqueos silenciosos por `pretool.py` fail-closed). Además `revisor.md` añade `disallowedTools` como defensa en profundidad.
+- **Motivo:** permitir evolucionar skills propias o del arnés con *progressive disclosure* sin errores silenciosos de frontmatter, enlaces rotos ni incompatibilidades con el hook fail-closed.
+- **Evidencia:** `skill_validation_errors`, `discover_skills` y `cmd_doctor` en `.microharness/sdd.py`; `.claude/skills/sdd/SKILL.md`; `.claude/skills/sdd-security/SKILL.md`; `.claude/agents/revisor.md`; `assets/guia-skills-y-flujo.md`; `tests/test_skills_and_models.py`.
+- **Fuente:** [CLAUDE CODE] (skills, sub-agents); [PROYECTO].

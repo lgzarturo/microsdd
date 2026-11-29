@@ -76,9 +76,36 @@ AGENT_REL_PATHS = (
     '.claude/agents/implementador.md',
     '.claude/agents/revisor.md',
 )
+AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
 DEFAULT_MODEL = 'claude-opus-5-5'
 DEFAULT_EFFORT = 'medium'
+DEFAULT_PROFILE_ID = 'opus-5-5-medium'
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+# Réplica mínima de BUILTIN_PROFILES (.microharness/sdd.py) para resolver perfiles en install sin importar sdd.py.
+BUILTIN_PROFILES = {
+    DEFAULT_PROFILE_ID: {'model': DEFAULT_MODEL, 'effort': DEFAULT_EFFORT},
+    'opus-5-5-high': {'model': 'claude-opus-5-5', 'effort': 'high'},
+    'fable-5-2-high': {'model': 'claude-fable-5-2', 'effort': 'high'},
+    'sonnet-5-5-high': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
+    'sonnet-5-5-medium': {'model': 'claude-sonnet-5-5', 'effort': 'medium'},
+    'haiku-5-5-medium': {'model': 'claude-haiku-5-5', 'effort': 'medium'},
+    'hybrid-opus-sonnet': {
+        'model': 'claude-opus-5-5',
+        'effort': 'medium',
+        'agents': {
+            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
+            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+        },
+    },
+    'hybrid-fable-opus': {
+        'model': 'claude-opus-5-5',
+        'effort': 'medium',
+        'agents': {
+            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+        },
+    },
+}
 FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
 BEGIN = '<!-- microsdd:begin -->'
 END = '<!-- microsdd:end -->'
@@ -104,31 +131,64 @@ def banner() -> str:
             'ALERTA: micro arnés por proyecto; no es un arnés global y no modifica ~/.claude.\n')
 
 
-def target_runtime(target: Path) -> tuple[str, str]:
-    """Modelo y esfuerzo efectivos desde config.json del destino (fuente de verdad) o defaults."""
+def _apply_agent_override_dict(runtime: dict[str, tuple[str, str]], raw: object) -> None:
+    if not isinstance(raw, dict):
+        return
+    for role, entry in raw.items():
+        if role not in runtime or not isinstance(entry, dict):
+            continue
+        cur_m, cur_e = runtime[role]
+        if isinstance(entry.get('model'), str) and entry['model'].strip():
+            cur_m = entry['model'].strip()
+        if entry.get('effort') in EFFORTS:
+            cur_e = entry['effort']
+        runtime[role] = (cur_m, cur_e)
+
+
+def target_agent_runtimes(target: Path) -> tuple[str, str, dict[str, tuple[str, str]]]:
+    """(model, effort, {rol: (model, effort)}) desde config.json del destino o defaults."""
     path = Path(target) / '.microharness' / 'config.json'
     model, effort = DEFAULT_MODEL, DEFAULT_EFFORT
-    if not path.is_file():
-        return model, effort
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError) as err:
-        raise ValueError(f'.microharness/config.json: ilegible ({err})') from err
-    if not isinstance(data, dict):
-        raise ValueError('.microharness/config.json: debe ser un objeto JSON')
-    profiles = data.get('profiles') if isinstance(data.get('profiles'), dict) else {}
-    pid = data.get('profile')
-    if isinstance(pid, str) and pid.strip() and pid.strip() in profiles:
-        chosen = profiles[pid.strip()]
-        if isinstance(chosen, dict):
-            if isinstance(chosen.get('model'), str) and chosen['model'].strip():
-                model = chosen['model'].strip()
-            if chosen.get('effort') in EFFORTS:
-                effort = chosen['effort']
-    if isinstance(data.get('model'), str) and data['model'].strip():
-        model = data['model'].strip()
-    if data.get('effort') in EFFORTS:
-        effort = data['effort']
+    profile_agents: dict = {}
+    top_agents: dict = {}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as err:
+            raise ValueError(f'.microharness/config.json: ilegible ({err})') from err
+        if not isinstance(data, dict):
+            raise ValueError('.microharness/config.json: debe ser un objeto JSON')
+        profiles = {k: copy.deepcopy(v) for k, v in BUILTIN_PROFILES.items()}
+        user_profiles = data.get('profiles')
+        if isinstance(user_profiles, dict):
+            for name, prof in user_profiles.items():
+                if isinstance(name, str) and name.strip() and isinstance(prof, dict):
+                    profiles[name.strip()] = prof
+        pid = data.get('profile')
+        if isinstance(pid, str) and pid.strip() and pid.strip() in profiles:
+            chosen = profiles[pid.strip()]
+            if isinstance(chosen, dict):
+                if isinstance(chosen.get('model'), str) and chosen['model'].strip():
+                    model = chosen['model'].strip()
+                if chosen.get('effort') in EFFORTS:
+                    effort = chosen['effort']
+                if isinstance(chosen.get('agents'), dict):
+                    profile_agents = chosen['agents']
+        if isinstance(data.get('model'), str) and data['model'].strip():
+            model = data['model'].strip()
+        if data.get('effort') in EFFORTS:
+            effort = data['effort']
+        if isinstance(data.get('agents'), dict):
+            top_agents = data['agents']
+    agents = {role: (model, effort) for role in AGENT_NAMES}
+    _apply_agent_override_dict(agents, profile_agents)
+    _apply_agent_override_dict(agents, top_agents)
+    return model, effort, agents
+
+
+def target_runtime(target: Path) -> tuple[str, str]:
+    """Modelo y esfuerzo efectivos desde config.json del destino (fuente de verdad) o defaults."""
+    model, effort, _ = target_agent_runtimes(target)
     return model, effort
 
 
@@ -138,6 +198,8 @@ def parse_frontmatter(text: str) -> dict[str, str]:
         return {}
     fields: dict[str, str] = {}
     for line in match.group(1).splitlines():
+        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
+            continue
         if ':' not in line:
             continue
         key, _, value = line.partition(':')
@@ -156,7 +218,7 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
     seen: set[str] = set()
     new_lines: list[str] = []
     for line in lines:
-        if ':' in line:
+        if ':' in line and not line[0].isspace():
             key = line.partition(':')[0].strip()
             if key in updates:
                 new_lines.append(f'{key}: {updates[key]}')
@@ -169,7 +231,14 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
     return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
-def payload_with_runtime(source: Path, rel: str, model: str, effort: str) -> bytes:
+def _agent_role_from_rel(rel: str) -> str | None:
+    if rel in AGENT_REL_PATHS:
+        return Path(rel).stem
+    return None
+
+
+def payload_with_runtime(source: Path, rel: str, model: str, effort: str, *,
+                         agent_runtimes: dict[str, tuple[str, str]] | None = None) -> bytes:
     raw = (source / rel).read_bytes()
     if rel == SETTINGS:
         data = json.loads(raw.decode('utf-8'))
@@ -179,11 +248,15 @@ def payload_with_runtime(source: Path, rel: str, model: str, effort: str) -> byt
         data['effortLevel'] = effort
         return dump_json(data)
     if rel in AGENT_REL_PATHS:
+        role = _agent_role_from_rel(rel)
+        role_model, role_effort = (
+            agent_runtimes[role] if (agent_runtimes and role in agent_runtimes) else (model, effort)
+        )
         text = raw.decode('utf-8')
         fields = parse_frontmatter(text)
-        if fields.get('model') == model and fields.get('effort') == effort:
+        if fields.get('model') == role_model and fields.get('effort') == role_effort:
             return raw
-        return apply_frontmatter_fields(text, {'model': model, 'effort': effort}).encode('utf-8')
+        return apply_frontmatter_fields(text, {'model': role_model, 'effort': role_effort}).encode('utf-8')
     return raw
 
 
@@ -460,12 +533,12 @@ def install_record(actions, previous: dict | None, applied: dict, claude_before:
 def plan(source: Path, target: Path, force: bool,
          with_metrics: bool = False) -> list[tuple[str, str, Path | None, bytes | None]]:
     actions = []
-    model, effort = target_runtime(target)
+    model, effort, agent_runtimes = target_agent_runtimes(target)
     items = list(MANIFEST.items())
     if with_metrics:
         items += list(METRICS_MANIFEST.items())
     for src, dst in items:
-        data = payload_with_runtime(source, src, model, effort)
+        data = payload_with_runtime(source, src, model, effort, agent_runtimes=agent_runtimes)
         current = target / dst
         if dst == SETTINGS:
             if not current.is_file():
@@ -496,8 +569,10 @@ def plan(source: Path, target: Path, force: bool,
                 src_match = FRONTMATTER_RE.match(source_text)
                 if (cur_match and src_match
                         and current_text[cur_match.end():] == source_text[src_match.end():]):
+                    role = _agent_role_from_rel(dst)
+                    role_model, role_effort = agent_runtimes.get(role, (model, effort))
                     updated = apply_frontmatter_fields(
-                        current_text, {'model': model, 'effort': effort}
+                        current_text, {'model': role_model, 'effort': role_effort}
                     ).encode('utf-8')
                     actions.append(('sin cambios', dst, None, None) if updated == current.read_bytes()
                                    else ('fusionar', dst, None, updated))
@@ -718,13 +793,21 @@ def uninstall(source: Path, target: Path, force: bool = False) -> int:
     if record is None:
         print(f'ERROR: no existe {INSTALL_RECORD}; no se sabe qué instaló MicroSDD. No se escribió nada.')
         return 1
+    try:
+        u_model, u_effort, u_agents = target_agent_runtimes(target)
+    except ValueError:
+        u_model, u_effort, u_agents = DEFAULT_MODEL, DEFAULT_EFFORT, None
     own, conflicts = [], []
     for src, dst in MANIFEST.items():
         path = target / dst
         if dst == SETTINGS or not path.is_file():
             continue
         own.append((dst, path))
-        if path.read_bytes() != (Path(source) / src).read_bytes():
+        raw_bytes = (Path(source) / src).read_bytes()
+        aligned_bytes = payload_with_runtime(
+            Path(source), src, u_model, u_effort, agent_runtimes=u_agents)
+        cur_bytes = path.read_bytes()
+        if cur_bytes not in (raw_bytes, aligned_bytes):
             conflicts.append(dst)
     for dst in conflicts:
         print(f'  [conflicto] {dst}')

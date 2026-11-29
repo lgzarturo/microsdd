@@ -1,4 +1,4 @@
-# Mini-eval de esfuerzo: `medium` frente a `high`
+# Mini-eval de esfuerzo y perfiles de modelo
 
 > **Protocolo de líneas base:** las 5 tareas tipo viven en `bench/tareas/` (m2).
 > La línea base congelada de `opus-5-5-medium` (N=5) está **pendiente** — ver `bench/baseline/README.md`.
@@ -6,7 +6,7 @@
 
 ## Objetivo
 
-Decidir con datos si el esfuerzo por defecto del proyecto (`effort` en `.microharness/config.json`, `medium` si falta) debe subir a `high`, comparando calidad y costo de ambas configuraciones sobre las mismas tareas.
+Decidir con datos si el esfuerzo por defecto (`medium` vs `high`) o cualquiera de los perfiles integrados `experimental` de la línea actual (`fable-5-2-high`, `sonnet-5-5-high`, `sonnet-5-5-medium`, `haiku-5-5-medium`, `hybrid-opus-sonnet`, `hybrid-fable-opus`) debe promoverse a `probado`, comparando calidad, iteraciones y costo sobre las mismas 5 tareas tipo. Ver catálogo y precios en `assets/guia-skills-y-flujo.md` y `.microharness/pricing.json`.
 
 ## Tareas tipo (5)
 
