@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "project": {
+    "observations": [
+      {
+        "at": "2026-11-29T05:36:12+00:00",
+        "fact": "Programador aprueba symbol-map con DEC-01=A y DEC-02=A",
+        "evidence": "1. si, 2. si aprobados los 3 bloques para su implementacion",
+        "id": "n1",
+        "for_task": "symbol-map",
+        "for_phase": "spec",
+        "used_at": "2026-11-29T05:36:13+00:00"
+      },
+      {
+        "at": "2026-11-29T05:55:01+00:00",
+        "fact": "Autorización humana de spec y versión 1.8.0 mediante /goal",
+        "evidence": "/goal realiza el etiquetado de la version v1.8.0, es importante documentar los cambios, crear la etiqueta y hacer el release de la version en el repositorio sobre la nueva version la v1.8.0",
+        "id": "n2",
+        "for_task": "release-v1-8-0",
+        "for_phase": "spec",
+        "used_at": "2026-11-29T05:55:09+00:00"
+      },
+      {
+        "at": "2026-11-29T05:57:10+00:00",
+        "fact": "Ajuste de min_tests a 555 (561 pruebas menos 4 omitidas en Linux) y reaprobación de spec bajo /goal",
+        "evidence": "/goal realiza el etiquetado de la version v1.8.0, es importante documentar los cambios, crear la etiqueta y hacer el release de la version en el repositorio sobre la nueva version la v1.8.0",
+        "id": "n3",
+        "for_task": "release-v1-8-0",
+        "for_phase": "spec",
+        "used_at": "2026-11-29T05:57:19+00:00"
+      },
+      {
+        "at": "2026-11-29T05:58:23+00:00",
+        "fact": "Autorización humana de cierre, commit y tag v1.8.0 mediante /goal",
+        "evidence": "/goal realiza el etiquetado de la version v1.8.0, es importante documentar los cambios, crear la etiqueta y hacer el release de la version en el repositorio sobre la nueva version la v1.8.0",
+        "id": "n4",
+        "for_task": "release-v1-8-0",
+        "for_phase": "close",
+        "used_at": "2026-11-29T05:59:16+00:00"
+      }
+    ],
+    "decisions": [],
+    "progress": [],
+    "discoveries": []
+  },
+  "tasks": {
+    "symbol-map": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n1",
+          "at": "2026-11-29T05:36:13+00:00",
+          "fingerprint": "77afabe77c20553e8463931e0b8277541b6a399b58ba55b55f435e88a87b48ca"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "symbol-map completado y verificado bajo lease",
+          "at": "2026-11-29T05:40:40+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/symbol-map/testigo.md",
+        "sha256": "9237f95437728ecb823a9ca0b83ace2ae3162b5699bf6fb75741a2afb2dfb078",
+        "at": "2026-11-29T05:40:40+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_symbols.py": "42ae900873f9e9fdd014802e600340ab419f7e5382773891e1ce46603d6d7275"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "aac5f9bf8cd27618ff1b41f35a82ddccf7cb2048ffefc8f4b7f4b7d7e757e218",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-11-29T05:36:13+00:00",
+        "allowed_paths": [
+          ".microharness/sdd.py",
+          ".claude/hooks/pretool.py",
+          "tests/test_symbols.py",
+          "assets/arnes-completo.md",
+          "assets/proceso-versionado.md"
+        ],
+        "files": {
+          ".claude/hooks/pretool.py": "ba9057bfcd9e5a624a92b6e952db88a67baccb0ec81f93ef3e8a8dbe8ace3618",
+          ".microharness/sdd.py": "88fcb1e23c91c6acbc08f39302a9119e1d8eac779069bb5a6ed98033434714f5",
+          "assets/arnes-completo.md": "f4b8c0575801f06ad698af5ad35d97d1f4441f9f7c2731b2f9e2516b40b2b22a",
+          "assets/proceso-versionado.md": "340ddf734065292ffb82b9f1acb3801203c9d86e79a3a3f7f633bc623a8bbb88"
+        },
+        "digest": "93d71616e1d6895be518b903cd61376ceb1aa44c71cb2186fbb678a8c1bd95a8"
+      },
+      "events": [
+        {
+          "at": "2026-11-29T00:35:45+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-11-29T05:36:13+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-11-29T05:36:46+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "RED verificado: 12 metodos fallan por falta de implementacion de symbols y hook",
+          "files": [
+            "tests/test_symbols.py"
+          ]
+        },
+        {
+          "at": "2026-11-29T05:37:30+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "Re-sella test_symbols.py usando io.StringIO para captura de stdout/stderr",
+          "files": [
+            "tests/test_symbols.py"
+          ]
+        },
+        {
+          "at": "2026-11-29T05:39:17+00:00",
+          "event": "verificación",
+          "fingerprint": "aac5f9bf8cd27618ff1b41f35a82ddccf7cb2048ffefc8f4b7f4b7d7e757e218"
+        },
+        {
+          "at": "2026-11-29T05:39:29+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "AC-01..AC-15 verificados; 12 pruebas en test_symbols.py y suite completa (557 OK) en verde"
+        },
+        {
+          "at": "2026-11-29T05:40:40+00:00",
+          "event": "aprobación_close",
+          "by": "lider"
+        }
+      ],
+      "verification": {
+        "fingerprint": "aac5f9bf8cd27618ff1b41f35a82ddccf7cb2048ffefc8f4b7f4b7d7e757e218",
+        "at": "2026-11-29T05:39:17+00:00"
+      },
+      "sealed_assertions": {
+        "tests/test_symbols.py": 33
+      }
+    },
+    "release-v1-8-0": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n3",
+          "at": "2026-11-29T05:57:19+00:00",
+          "fingerprint": "fbd7c122c1417240cb09aaa24a9778741b1eb43156657e775870c40cdacbb738"
+        },
+        "close": {
+          "by": "Programador",
+          "evidence": "@note:n4",
+          "at": "2026-11-29T05:59:16+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/release-v1-8-0/testigo.md",
+        "sha256": "90f2834bff76443f3aaca6cce9de7b4576d4fc96a65e2675cf3f5d811eb7676a",
+        "at": "2026-11-29T05:59:16+00:00"
+      },
+      "sealed_tests": {},
+      "review": "APROBADO",
+      "review_fingerprint": "2114ec2acd179447b8410287cdc26627753eddf10455318f81e34e828de5c850",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-11-29T05:57:19+00:00",
+        "allowed_paths": [
+          "CHANGELOG.md",
+          "pyproject.toml",
+          "uv.lock",
+          ".microharness/sdd.py",
+          ".microharness/metrics.py",
+          "assets/proceso-versionado.md",
+          "docs/AGENT.md",
+          "tests/test_model_profiles.py",
+          "tests/test_sdd.py"
+        ],
+        "files": {
+          ".microharness/metrics.py": "5218afc50ba38cf88516a87f2ecc2ef004ece20093a5ffc799e3252915349b09",
+          ".microharness/sdd.py": "ee7cb29a8e19bb4b313c2f69d10c017fa14d04119df75e61126cee5655105195",
+          "CHANGELOG.md": "1cee37c2d28643fdecef1795f9797301153e626f7f276f23c309551bc1bf72a9",
+          "assets/proceso-versionado.md": "d3f276916992accadff72aebea06c6db7722d016cde6733f299b2e53008f8cf2",
+          "docs/AGENT.md": "7053d842de6fbcc3153532213dca983675beae06209ec459b9c85445412a59e5",
+          "pyproject.toml": "374dfc1762d9b1c0aa0d26ebc868fb4b083455c2eba37db0ffb8099b654e4988",
+          "tests/test_model_profiles.py": "109effbb4deaaf09482ec0e78c7ecee5cf0b5b50b85edbec23b95ed156a209fa",
+          "tests/test_sdd.py": "1351e02244eb1faf94568b5df220116aa5ceac334368d1b962a831949707972f",
+          "uv.lock": "59dc0d18076fd5f63c998e1e1d5f616fbcf1a6025e3872fe3a6b15984f243cf5"
+        },
+        "digest": "989faa4d8c685fbd842a318dbbbbb575a2d9dc55da15d5f0e137a7cba4b3e024"
+      },
+      "events": [
+        {
+          "at": "2026-11-29T05:54:33+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-11-29T05:55:09+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-11-29T05:57:19+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-11-29T05:58:03+00:00",
+          "event": "verificación",
+          "fingerprint": "2114ec2acd179447b8410287cdc26627753eddf10455318f81e34e828de5c850"
+        },
+        {
+          "at": "2026-11-29T05:58:23+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "check --run en verde (561 tests, 557 ejecutadas), doctor OK, version 1.8.0 consistente en fuentes, changelog, docs, lockfile y tests"
+        },
+        {
+          "at": "2026-11-29T05:59:16+00:00",
+          "event": "aprobación_close",
+          "by": "Programador"
+        }
+      ],
+      "verification": {
+        "fingerprint": "2114ec2acd179447b8410287cdc26627753eddf10455318f81e34e828de5c850",
+        "at": "2026-11-29T05:58:03+00:00"
+      }
+    }
+  }
+}
