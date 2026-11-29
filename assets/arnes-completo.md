@@ -340,7 +340,7 @@ Puerta opcional por tarea y apagada por defecto, con el mismo espíritu que la m
 - La base es `HEAD`: un commit intermedio la mueve y, a partir de él, la violación confirmada ya no se detecta. Empieza con working tree limpio, igual que el control de alcance.
 - Renombrar o mover cuenta como nuevo: una función de complejidad 12 renombrada o un archivo movido fallan, y la salida es subir el límite.
 - Con nombres repetidos, la base es el mayor valor, así que una redefinición nueva puede pasar por debajo de él.
-- `tests/**` compara por sufijo: también coincide con `pkg/tests/a.py`, pero no con `pkg/tests/x/a.py`. `test_*.py` excluye un archivo de producción con ese nombre. Ambos casos se corrigen con `test_patterns`.
+- El matching de rutas de alcance y `test_patterns` está anclado a la raíz del repositorio y soporta `**` recursivo; por defecto `test_patterns` excluye `**/test_*.py`, `**/*_test.py`, `**/conftest.py` y `tests/**`, y puede ajustarse por tarea con `testing.fitness.test_patterns`.
 - `ast.parse` puede imprimir avisos `SyntaxWarning` en stderr; no se silencian. No ejecuta el código evaluado.
 
 ## Qué se obliga y qué NO

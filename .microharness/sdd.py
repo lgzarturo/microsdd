@@ -172,7 +172,7 @@ INTEGRITY_FIELDS = (
     (('receipt',), ('aprobación_spec',)),
 )
 FITNESS_DEFAULTS = {'max_params': 4, 'max_complexity': 10, 'max_lines': 250}
-FITNESS_TEST_PATTERNS = ('test_*.py', '*_test.py', 'conftest.py', 'tests/**')
+FITNESS_TEST_PATTERNS = ('**/test_*.py', '**/*_test.py', '**/conftest.py', 'tests/**')
 FITNESS_MEASURE_LIMITS = {'líneas': 'max_lines', 'parámetros': 'max_params', 'complejidad': 'max_complexity'}
 # Nodos que suman 1 a la complejidad; por nombre porque ast.match_case no existe antes de Python 3.10.
 FITNESS_BRANCH_NODES = ('If', 'IfExp', 'For', 'AsyncFor', 'While', 'ExceptHandler', 'match_case')
@@ -855,6 +855,7 @@ def spec_fingerprint(path: Path, spec: dict) -> str:
 
 def _inline_paths_fallback():
     """Misma API que paths.py si el archivo aún no está en el árbol (fixtures/legacy)."""
+    import fnmatch
 
     def normalized_rel(raw: str) -> str:
         raw = raw.replace('\\', '/')
@@ -863,9 +864,31 @@ def _inline_paths_fallback():
             raise ValueError(f'Ruta insegura: {raw!r}')
         return str(path)
 
+    def _match_segments(r_parts: tuple[str, ...], p_parts: tuple[str, ...]) -> bool:
+        memo: dict[tuple[int, int], bool] = {}
+        nr, np = len(r_parts), len(p_parts)
+
+        def dp(i: int, j: int) -> bool:
+            key = (i, j)
+            if key in memo:
+                return memo[key]
+            if j == np:
+                res = i == nr
+            elif p_parts[j] == '**':
+                res = dp(i, j + 1) or (i < nr and dp(i + 1, j))
+            elif i < nr and fnmatch.fnmatchcase(r_parts[i], p_parts[j]):
+                res = dp(i + 1, j + 1)
+            else:
+                res = False
+            memo[key] = res
+            return res
+
+        return dp(0, 0)
+
     def path_allowed(relative: str, patterns: list[str], *, case_insensitive: bool = False) -> bool:
         relative = normalized_rel(relative)
         rel_cmp = relative.casefold() if case_insensitive else relative
+        r_parts = PurePosixPath(rel_cmp).parts
         for pattern in patterns:
             if not isinstance(pattern, str):
                 continue
@@ -874,9 +897,7 @@ def _inline_paths_fallback():
             except ValueError:
                 continue
             pat_cmp = pat.casefold() if case_insensitive else pat
-            if PurePosixPath(rel_cmp).match(pat_cmp):
-                return True
-            if pat_cmp.endswith('/**') and rel_cmp.startswith(pat_cmp[:-3] + '/'):
+            if _match_segments(r_parts, PurePosixPath(pat_cmp).parts):
                 return True
         return False
 

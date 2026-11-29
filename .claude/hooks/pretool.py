@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 
 
@@ -77,7 +78,7 @@ def msg_protected() -> str:
         version_hint = 'sh .microharness/python.sh --version o -m unittest'
     return ('Comando denegado: menciona microharness, memory.json o sdd.py fuera de las formas '
             'permitidas (lanzador admitido + .microharness/sdd.py con init, new, check, review, '
-            f'commit-check, note, release, --version o --help; {version_hint}; '
+            f'commit-check, note, release, correct, corrections, doctor, symbols, --version o --help; {version_hint}; '
             'git add|diff|status|log|show|commit -m). '
             + msg_approve() + ' Lee la memoria con Read.')
 
@@ -284,22 +285,24 @@ def path_key(rel: str, casefold: bool | None = None) -> str:
     return rel.casefold() if casefold else rel
 
 
-def changed_files_vs_receipt(root: Path, receipt: dict) -> int:
-    """Cuenta archivos del recibo cuyo contenido actual difiere del hash sellado."""
+def changed_file_keys_vs_receipt(root: Path, receipt: dict) -> set[str]:
+    """Claves normalizadas de archivos del recibo cuyo hash actual difiere del sellado."""
     files = receipt.get('files') if isinstance(receipt, dict) else None
     if not isinstance(files, dict):
-        return 0
-    changed = 0
+        return set()
+    changed: set[str] = set()
     for rel, expected in files.items():
         if not isinstance(rel, str) or not isinstance(expected, str):
             continue
         path = root / rel
-        if not path.is_file():
-            changed += 1
-            continue
-        if file_digest(path) != expected:
-            changed += 1
+        if not path.is_file() or file_digest(path) != expected:
+            changed.add(path_key(rel))
     return changed
+
+
+def changed_files_vs_receipt(root: Path, receipt: dict) -> int:
+    """Cuenta archivos del recibo cuyo contenido actual difiere del hash sellado."""
+    return len(changed_file_keys_vs_receipt(root, receipt))
 
 
 def path_in_patterns(rel: str, patterns: list, casefold: bool | None = None) -> bool:
@@ -357,8 +360,43 @@ def load_runtime_lines(root: Path, slug: str) -> int:
     return 0
 
 
-def add_runtime_lines(root: Path, slug: str, delta: int) -> int:
-    """Suma líneas aproximadas al contador de la tarea; archivo local no versionado."""
+def _write_runtime_atomic(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix='.rdd_runtime.', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def load_runtime_files(root: Path, slug: str) -> set[str]:
+    path = runtime_path(root)
+    if not path.is_file():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return set()
+    tasks = data.get('tasks') if isinstance(data, dict) else None
+    if not isinstance(tasks, dict):
+        return set()
+    entry = tasks.get(slug)
+    files = entry.get('files') if isinstance(entry, dict) else None
+    if not isinstance(files, list):
+        return set()
+    return {f for f in files if isinstance(f, str) and f}
+
+
+def add_runtime_lines(root: Path, slug: str, delta: int, *, touched_rel: str | None = None) -> int:
+    """Suma líneas aproximadas y registra archivos tocados por tarea en rdd_runtime.json."""
     path = runtime_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     data: dict = {'tasks': {}}
@@ -373,8 +411,11 @@ def add_runtime_lines(root: Path, slug: str, delta: int) -> int:
     entry = tasks.get(slug) if isinstance(tasks.get(slug), dict) else {}
     current = entry.get('lines') if type(entry.get('lines')) is int else 0
     total = max(0, current) + max(0, delta)
-    tasks[slug] = {'lines': total}
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    files_set = {f for f in (entry.get('files') or []) if isinstance(f, str) and f}
+    if touched_rel:
+        files_set.add(path_key(touched_rel))
+    tasks[slug] = {'lines': total, 'files': sorted(files_set)}
+    _write_runtime_atomic(path, data)
     return total
 
 
@@ -794,6 +835,7 @@ def run(event: dict) -> str | None:
             return rel_err
         assert rel is not None
         low = rel.lower()
+        cmp_rel = low if paths_casefold() else rel
         try:
             cfg = load_harness_config(event.get('cwd'))
         except ValueError as err:
@@ -806,7 +848,7 @@ def run(event: dict) -> str | None:
             if is_near_full_rewrite(tool, inputs, disk_file if disk_file.is_file() else target,
                                     cfg['odd_rewrite_percent']):
                 return MSG_FULL_REWRITE
-        if agent in ('lider', 'autor') and (rel.startswith('docs/') or rel.startswith('spec/')):
+        if agent in ('lider', 'autor') and cmp_rel.startswith(('docs/', 'spec/')):
             suffix = Path(rel).suffix.lower()
             if suffix in EXEC_EXTS:
                 return MSG_EXECUTABLES
@@ -820,10 +862,12 @@ def run(event: dict) -> str | None:
             return ('Ningún agente edita .microharness/ (memoria y configuración); '
                     'la memoria solo cambia con sdd.py.')
         if agent == 'autor':
-            if not re.fullmatch(r'spec/[a-z][a-z0-9-]*/(spec\.json|requerimientos\.md|plan\.md|tareas\.md)', rel):
+            if not re.fullmatch(r'spec/[a-z][a-z0-9-]*/(spec\.json|requerimientos\.md|plan\.md|tareas\.md)',
+                                rel, re.I if paths_casefold() else 0):
                 return 'El autor solo modifica cuatro archivos de la spec.'
         elif agent == 'implementador':
-            if rel.startswith(('.claude/', 'docs/', 'spec/')) or rel == 'CLAUDE.md':
+            claude_md_name = 'claude.md' if paths_casefold() else 'CLAUDE.md'
+            if cmp_rel.startswith(('.claude/', 'docs/', 'spec/')) or cmp_rel == claude_md_name:
                 return 'El implementador no puede editar políticas, memoria o especificaciones.'
             root = base
             tasks = sorted(root.glob('spec/*/spec.json'))
@@ -860,17 +904,14 @@ def run(event: dict) -> str | None:
                 return receipt_err or MSG_INVALID_RECEIPT
             if not path_in_patterns(rel, receipt['allowed_paths']):
                 return msg_outside_receipt(rel)
-            baseline = receipt.get('files') if isinstance(receipt.get('files'), dict) else {}
-            already = changed_files_vs_receipt(root, receipt)
-            expected_hash = receipt_baseline_lookup(baseline, rel)
-            disk_path = root / rel
-            unchanged = (expected_hash is not None and disk_path.is_file()
-                         and file_digest(disk_path) == expected_hash)
-            new_file = expected_hash is None
-            will_add = 1 if (unchanged or new_file) else 0
-            if already + will_add > cfg['rdd_max_files']:
+            touched_keys = changed_file_keys_vs_receipt(root, receipt) | {
+                path_key(f) for f in load_runtime_files(root, slug)
+            }
+            rel_key = path_key(rel)
+            will_add = 0 if rel_key in touched_keys else 1
+            if len(touched_keys) + will_add > cfg['rdd_max_files']:
                 return msg_kill_switch(
-                    f'se superarían {already + will_add} archivos distintos del recibo '
+                    f'se superarían {len(touched_keys) + will_add} archivos distintos del recibo '
                     f'(límite rdd_max_files={cfg["rdd_max_files"]})')
             # Kill switch de líneas: acumula por tarea (defensa global; conteo aproximado).
             line_delta = estimate_edit_lines(tool, inputs)
@@ -879,10 +920,9 @@ def run(event: dict) -> str | None:
                 return msg_kill_switch(
                     f'acumulado ~{used}+{line_delta} líneas en la tarea {slug} '
                     f'(límite rdd_max_lines={cfg["rdd_max_lines"]}; conteo aproximado)')
-            if line_delta:
-                add_runtime_lines(root, slug, line_delta)
+            add_runtime_lines(root, slug, line_delta, touched_rel=rel)
         elif agent == 'lider':
-            if not rel.startswith(('docs/', 'spec/')):
+            if not cmp_rel.startswith(('docs/', 'spec/')):
                 return 'El líder no modifica código; delega al implementador.'
     if tool in ('Bash', 'PowerShell') and agent in ('lider', 'autor', 'implementador'):
         try:
