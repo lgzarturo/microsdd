@@ -4,8 +4,8 @@
 
 | Ruta | Responsabilidad |
 | --- | --- |
-| `.microharness/sdd.py` | Controlador CLI sin dependencias: `init`, `new`, `check`, `approve`, `review`, `seal`, `note`, `allow-test-command`, `commit-check`, `release propose`, `correct`, `corrections`, `doctor`. Valida specs, alcance, fitness opcional, memoria vs `HEAD`, perfiles/overrides de modelo y contrato de skills. |
-| `.microharness/paths.py` | Normalización y matching de rutas (`normalized_rel`, `path_allowed`) compartido entre `sdd.py` y `.claude/hooks/pretool.py`. |
+| `.microharness/sdd.py` | Controlador CLI sin dependencias: `init`, `new`, `check`, `approve`, `review`, `seal`, `note`, `allow-test-command`, `commit-check`, `release` (`propose`/`prepare`/`tag`), `correct`, `corrections`, `doctor`, `symbols` (experimental). Valida specs, alcance, fitness opcional, memoria vs `HEAD`, perfiles/overrides de modelo y contrato de skills. |
+| `.microharness/paths.py` | Normalización y matching anclado a la raíz segmento a segmento (`normalized_rel`, `path_allowed`) con soporte `**` recursivo compartido entre `sdd.py` y `.claude/hooks/pretool.py`. |
 | `.microharness/python.sh` / `.ps1` / `.cmd` | Lanzadores multiplataforma que eligen el primer Python ≥ 3.10 (`MICROSDD_PYTHON` → `uv` → `python3`/`python` → `py -3`). |
 | `.microharness/memory.json` | Estado operativo versionable del proyecto: observaciones, decisiones, progreso, descubrimientos, aprobaciones, recibos RDD, sellos de pruebas, verificación, testigo y eventos. |
 | `.microharness/config.json` | Configuración humana opcional (fuente de verdad): `profile`, `model`, `effort`, `profiles`, `agents` (overrides por rol), `agent_may_approve`, límites ODD/RDD y opciones de `metrics`. |
@@ -16,7 +16,7 @@
 | `.claude/skills/{sdd,sdd-security}/` | Skills modulares con frontmatter validado y referencias de *progressive disclosure*. |
 | `src/microsdd/installer.py` | Empaquetado e instalación por proyecto (`install`, `uninstall`, `on`, `off`, `status`, `worktree sync`). Única fuente de `MANIFEST` y `METRICS_MANIFEST`; aplica `config.json` (incluido `agents`) a settings y agentes. |
 | `src/microsdd/worktree.py` | Sincronización segura hacia git worktrees con memoria aislada local (`--with-memory` explícito). |
-| `scripts/limpiar_arnes.py` | Archivo de historial de releases en `historial/<versión>/` y reinicio limpio con `sdd.py init`. |
+| `scripts/limpiar_arnes.py` | Archivo de historial de releases en `historial/<versión>/` y reinicio limpio con `sdd.py init` (`--keep-docs` conserva los `docs/` vivos). |
 
 ## Invariantes verificados
 

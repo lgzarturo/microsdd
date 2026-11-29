@@ -30,6 +30,7 @@ COMMIT_RE = re.compile(r'^(feat|fix|docs|test|refactor|perf|chore)(\([a-z0-9][a-
 __version__ = '1.7.0'
 SUBJECT_RE = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?: ')
 FINAL_TAG_RE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
+RELEASE_VERSION_RE = re.compile(r'^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$')
 LOCK_TIMEOUT = 10.0
 DEFAULT_MODEL = 'claude-opus-5-5'  # perfil default probado; catálogo activo abajo
 DEFAULT_EFFORT = 'medium'
@@ -2358,30 +2359,59 @@ def git(*args: str) -> str:
     return result.stdout
 
 
+def _git_changed_paths() -> list[str]:
+    records, changed = iter(git('status', '--porcelain', '-z', '--untracked-files=all').split('\0')), []
+    for record in records:
+        if record:
+            changed.append(record[3:])
+            if 'R' in record[:2] or 'C' in record[:2]:
+                changed.append(next(records))  # ruta de origen
+    return changed
+
+
+def _release_slug(version: str) -> str:
+    if not RELEASE_VERSION_RE.fullmatch(version or ''):
+        raise ValueError(
+            f'Versión inválida {version!r}: usa X.Y.Z o X.Y.Z-rc.N (N >= 1).'
+        )
+    return 'release-v' + version.replace('.', '-')
+
+
+def _tag_exists(tag: str) -> bool:
+    return bool(git('tag', '--list', tag).strip())
+
+
+def _latest_final_tag() -> str | None:
+    tags = [t for t in git('tag', '--merged', 'HEAD', '--list', 'v*').split() if FINAL_TAG_RE.match(t)]
+    return max(tags, key=lambda t: tuple(map(int, FINAL_TAG_RE.match(t).groups())), default=None)
+
+
+def _classify_subject(subject: str) -> tuple[str, int]:
+    m = SUBJECT_RE.match(subject)
+    if m and m.group(3):
+        return 'Incompatible', 3
+    if m and m.group(1) == 'feat':
+        return 'Añadido', 2
+    if m and m.group(1) in ('fix', 'perf'):
+        return 'Corregido', 1
+    return 'Otros', 0
+
+
 def release_propose() -> None:
     if git('branch', '--show-current').strip() != 'main':
         raise ValueError('release propose exige la rama main.')
     busy = [p.parent.name for p in sorted((ROOT / 'spec').glob('*/spec.json')) if load(p).get('state') == 'proceso']
     if busy:
         raise ValueError(f'Hay tareas en proceso: {", ".join(busy)}.')
-    records, changed = iter(git('status', '--porcelain', '-z', '--untracked-files=all').split('\0')), []
-    for record in records:
-        if record:
-            changed.append(record[3:])
-            if 'R' in record[:2] or 'C' in record[:2]: changed.append(next(records))  # ruta de origen
+    changed = _git_changed_paths()
     outside = [p for p in changed if not p.startswith('spec/') and p not in ('.microharness/memory.json', '.microharness/memory.lock')]
     if outside:
         raise ValueError(f'Árbol con cambios fuera de spec/ y .microharness/memory.json: {", ".join(outside)}')
-    tags = [t for t in git('tag', '--merged', 'HEAD', '--list', 'v*').split() if FINAL_TAG_RE.match(t)]
-    base = max(tags, key=lambda t: tuple(map(int, FINAL_TAG_RE.match(t).groups())), default=None)
+    base = _latest_final_tag()
     subjects = git('log', '--reverse', '--format=%s', f'{base}..HEAD' if base else 'HEAD').splitlines()
     level, lines = 0, []  # 3 incompatible, 2 añadido, 1 corregido, 0 sin incremento
     for subject in subjects:
-        m = SUBJECT_RE.match(subject)
-        if m and m.group(3): group, rank = 'Incompatible', 3
-        elif m and m.group(1) == 'feat': group, rank = 'Añadido', 2
-        elif m and m.group(1) in ('fix', 'perf'): group, rank = 'Corregido', 1
-        else: group, rank = 'Otros', 0
+        group, rank = _classify_subject(subject)
         lines.append(f'{group}: {subject}')
         level = max(level, rank)
     if not level:
@@ -2399,6 +2429,130 @@ def release_propose() -> None:
     print(f'Último tag: {base or "(ninguno)"}')
     for line in lines: print(line)
     print(f'Versión propuesta: {version}')
+
+
+def _format_changelog_bullet(subject: str) -> str:
+    m = SUBJECT_RE.match(subject)
+    if not m:
+        return f'- {subject}'
+    scope = (m.group(2) or '')[1:-1]
+    desc = subject[m.end():].strip()
+    return f'- `{scope}`: {desc}' if scope else f'- {desc}'
+
+
+def _render_changelog_section(version: str, subjects: list[str]) -> str:
+    buckets: dict[str, list[str]] = {'Incompatible': [], 'Añadido': [], 'Corregido': [], 'Otros': []}
+    for subject in subjects:
+        if subject.startswith(('Merge pull request ', 'Merge branch ')):
+            continue
+        group, _ = _classify_subject(subject)
+        buckets[group].append(_format_changelog_bullet(subject))
+    today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    lines = [f'## [{version}] - {today}', '']
+    for group in ('Incompatible', 'Añadido', 'Corregido', 'Otros'):
+        if not buckets[group]:
+            continue
+        lines.append(f'### {group}')
+        lines.extend(buckets[group])
+        lines.append('')
+    if len(lines) == 2:
+        lines.extend(['### Otros', '- Sin entradas registradas', ''])
+    return '\n'.join(lines)
+
+
+def _bump_version_file(path: Path, pattern: re.Pattern[str], replacement: str) -> bool:
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding='utf-8')
+    updated, count = pattern.subn(replacement, text, count=1)
+    if count == 0:
+        raise ValueError(f'No se encontró patrón de versión en {path.relative_to(ROOT).as_posix()}.')
+    if updated != text:
+        path.write_text(updated, encoding='utf-8')
+    return True
+
+
+def release_prepare(version: str) -> None:
+    """Actualiza CHANGELOG.md y fuentes de versión para X.Y.Z[-rc.N] dentro de su tarea en proceso."""
+    slug = _release_slug(version)
+    if git('branch', '--show-current').strip() != 'main':
+        raise ValueError('release prepare exige la rama main.')
+    changed = _git_changed_paths()
+    allowed_prefixes = (f'spec/{slug}/',)
+    allowed_exact = {'.microharness/memory.json', '.microharness/memory.lock'}
+    outside = [p for p in changed if not p.startswith(allowed_prefixes) and p not in allowed_exact]
+    if outside:
+        raise ValueError(f'Árbol con cambios fuera de spec/{slug}/ y .microharness/memory.json: {", ".join(outside)}')
+    busy = sorted(p.parent.name for p in (ROOT / 'spec').glob('*/spec.json') if load(p).get('state') == 'proceso')
+    if busy != [slug]:
+        raise ValueError(
+            f'release prepare exige exactamente la tarea {slug} en proceso (actuales: {", ".join(busy) or "ninguna"}).'
+        )
+    tag = f'v{version}'
+    if _tag_exists(tag):
+        raise ValueError(f'El tag {tag} ya existe.')
+    changelog = ROOT / 'CHANGELOG.md'
+    if not changelog.is_file():
+        raise ValueError('Falta CHANGELOG.md en la raíz.')
+    cl_text = changelog.read_text(encoding='utf-8')
+    if re.search(rf'^## \[{re.escape(version)}\](?:\s|$)', cl_text, re.M):
+        raise ValueError(f'CHANGELOG.md ya contiene una sección para [{version}].')
+    base = _latest_final_tag()
+    subjects = git('log', '--reverse', '--format=%s', f'{base}..HEAD' if base else 'HEAD').splitlines()
+    section = _render_changelog_section(version, subjects)
+    marker = re.search(r'^## \[', cl_text, re.M)
+    if marker:
+        new_cl = cl_text[:marker.start()] + section + '\n' + cl_text[marker.start():]
+    else:
+        sep = '' if not cl_text or cl_text.endswith('\n\n') else ('\n' if cl_text.endswith('\n') else '\n\n')
+        new_cl = cl_text + sep + section
+    changelog.write_text(new_cl, encoding='utf-8')
+    updated = ['CHANGELOG.md']
+    if _bump_version_file(ROOT / '.microharness' / 'sdd.py',
+                           re.compile(r"^__version__ = '[^']*'", re.M), f"__version__ = '{version}'"):
+        updated.append('.microharness/sdd.py')
+    if _bump_version_file(ROOT / '.microharness' / 'metrics.py',
+                           re.compile(r"^HARNESS_VERSION = '[^']*'", re.M), f"HARNESS_VERSION = '{version}'"):
+        updated.append('.microharness/metrics.py')
+    if _bump_version_file(ROOT / 'pyproject.toml',
+                           re.compile(r'^version = "[^"]*"', re.M), f'version = "{version}"'):
+        updated.append('pyproject.toml')
+    print(f'Release {version} preparado ({", ".join(updated)}).')
+    print('Revisa CHANGELOG.md y las versiones, ejecuta las pruebas y haz commit antes de release tag.')
+
+
+def release_tag(version: str) -> None:
+    """Crea el tag anotado vX.Y.Z[-rc.N] tras cerrar la tarea release-v... sin hacer push."""
+    slug = _release_slug(version)
+    if git('branch', '--show-current').strip() != 'main':
+        raise ValueError('release tag exige la rama main.')
+    changed = _git_changed_paths()
+    if changed:
+        raise ValueError(f'release tag exige árbol limpio (pendientes: {", ".join(changed)}).')
+    busy = [p.parent.name for p in sorted((ROOT / 'spec').glob('*/spec.json')) if load(p).get('state') == 'proceso']
+    if busy:
+        raise ValueError(f'Hay tareas en proceso: {", ".join(busy)}.')
+    spec_path = ROOT / 'spec' / slug / 'spec.json'
+    if not spec_path.is_file():
+        raise ValueError(f'Falta spec/{slug}/spec.json.')
+    if load(spec_path).get('state') != 'terminado':
+        raise ValueError(f'La tarea {slug} debe estar en estado terminado.')
+    memory = load(MEMORY)
+    if not memory.get('tasks', {}).get(slug, {}).get('approvals', {}).get('close'):
+        raise ValueError(f'Falta aprobación close registrada para {slug} en memory.json.')
+    sdd_text = (ROOT / '.microharness' / 'sdd.py').read_text(encoding='utf-8')
+    m = re.search(r"^__version__ = '([^']*)'", sdd_text, re.M)
+    if not m or m.group(1) != version:
+        current = m.group(1) if m else '(ausente)'
+        raise ValueError(f'__version__ en .microharness/sdd.py ({current}) no coincide con {version}.')
+    tag = f'v{version}'
+    if _tag_exists(tag):
+        raise ValueError(f'El tag {tag} ya existe.')
+    git('tag', '-a', tag, '-m', f'MicroSDD {version}')
+    print(git('show', '--stat', tag).rstrip())
+    print('Comandos para publicar (requieren autorización humana explícita):')
+    print('  git push origin main')
+    print(f'  git push origin {tag}')
 
 
 def _configure_stdio_utf8() -> None:
@@ -2436,7 +2590,10 @@ def main() -> int:
     atc = sub.add_parser('allow-test-command'); atc.add_argument('tokens', nargs='+'); atc.add_argument('--evidence', required=True)
     sub.add_parser('commit-check').add_argument('message')
     rel = sub.add_parser('release')
-    rel.add_subparsers(dest='action', required=True).add_parser('propose')
+    rel_sub = rel.add_subparsers(dest='action', required=True)
+    rel_sub.add_parser('propose')
+    rel_sub.add_parser('prepare').add_argument('version')
+    rel_sub.add_parser('tag').add_argument('version')
     corr = sub.add_parser('correct'); corr.add_argument('message', nargs='?', default='')
     crep = sub.add_parser('corrections'); crep.add_argument('--since', required=True)
     doc_p = sub.add_parser('doctor'); doc_p.add_argument('--json', action='store_true', dest='as_json')
@@ -2468,7 +2625,13 @@ def main() -> int:
                  progress=args.progress, discovery=args.discovery)
         elif args.command == 'allow-test-command': allow_test_command(args.tokens, args.evidence)
         elif args.command == 'commit-check': commit_check(args.message)
-        elif args.command == 'release': release_propose()
+        elif args.command == 'release':
+            if args.action == 'propose':
+                release_propose()
+            elif args.action == 'prepare':
+                release_prepare(args.version)
+            elif args.action == 'tag':
+                release_tag(args.version)
         elif args.command == 'correct': cmd_correct(args.message)
         elif args.command == 'corrections': cmd_corrections(args.since)
         elif args.command == 'doctor': return cmd_doctor(as_json=args.as_json)

@@ -8,7 +8,7 @@ MicroSDD es un micro arnés SDD (*Spec-Driven Development*) por proyecto para Cl
 - **Agentes (4):** `lider`, `autor`, `implementador`, `revisor` en `.claude/agents/`.
 - **Skills (2):** `/sdd` (orquestación del flujo y control `status|on|off`) y `/sdd-security` (auditoría defensiva en tres capas, solo bajo demanda con `disable-model-invocation: true`) en `.claude/skills/`.
 - **Modelo por defecto probado:** `claude-opus-5-5` con esfuerzo `medium` (`profile: opus-5-5-medium`). Catálogo integrado actualizado a la línea Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) con soporte de overrides por rol (`agents`) en `.microharness/config.json`.
-- **Diagnóstico de salud:** `python .microharness/sdd.py doctor [--json]` valida configuración, perfiles, alineación runtime, contrato de skills, `docs/` e integridad de memoria sin modificar archivos.
+- **Diagnóstico y utilidades de solo lectura:** `python .microharness/sdd.py doctor [--json]` valida configuración, perfiles, alineación runtime, contrato de skills, `docs/` e integridad de memoria; `python .microharness/sdd.py symbols [ruta ...]` (experimental) extrae un mapa JSON compacto de superficie pública Python; `sdd.py release propose|prepare|tag` automatiza el flujo de releases.
 - **Pruebas:** suite `unittest` en `tests/` ejecutada en CI (`ubuntu-latest` y `windows-latest`, Python 3.12) en `push` a `main`, `pull_request` y `workflow_dispatch`.
 
 ## Compuertas y reglas ejecutables del arnés
@@ -25,6 +25,8 @@ MicroSDD es un micro arnés SDD (*Spec-Driven Development*) por proyecto para Cl
 | Contrato y compatibilidad fail-closed de `.claude/skills/*/SKILL.md` | estatico | `skill_validation_errors` |
 | Diagnóstico integral de solo lectura (runtime, skills, docs, memoria) | verificacion | `cmd_doctor` |
 | Sello monotónico de aserciones Python en `protected_tests` | estatico | `seal` / `count_assertions` |
-| Recibo RDD obligatorio, fail-closed y abstención de `allow` | arquitectura | `.claude/hooks/pretool.py` `run` |
-| Matching unificado de rutas entre `sdd.py` y hook | arquitectura | `.microharness/paths.py` `path_allowed` |
+| Recibo RDD obligatorio, fail-closed, `rdd_max_files` en nuevos archivos y abstención de `allow` | arquitectura | `.claude/hooks/pretool.py` `run` |
+| Matching anclado a raíz con `**` recursivo entre `sdd.py` y hook | arquitectura | `.microharness/paths.py` `path_allowed` |
 | Router de corrección y tasa de restauración (solo lectura) | verificacion | `cmd_correct` / `cmd_corrections` |
+| Mapa de símbolos Python de solo lectura (experimental) | lectura | `symbols` / `symbols_of` |
+| Preparación y etiquetado controlado de releases (`prepare` / `tag`) | release | `release_prepare` / `release_tag` |
