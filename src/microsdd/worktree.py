@@ -14,6 +14,7 @@ WORKTREE_SYNC_FILES = (
     '.microharness/runtime_meta.py',
     '.microharness/validation.py',
     '.microharness/project_detect.py',
+    '.microharness/policy.py',
     '.microharness/python.sh',
     '.microharness/python.ps1',
     '.microharness/python.cmd',

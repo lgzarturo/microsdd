@@ -109,8 +109,22 @@ def _inline_runtime_meta_fallback():
                 new_lines.append(f'{k}: {v}')
         return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
+    def detect_agent(env=None):
+        target_env = os.environ if env is None else env
+        for var in ('CLAUDECODE', 'CODEX_CLI', 'CODEX_SANDBOX', 'GEMINI_CLI',
+                    'CURSOR_AGENT', 'OPENCODE', 'WINDSURF_AGENT', 'MICROSDD_AGENT_SESSION'):
+            if var in target_env:
+                return var
+        return None
+
     return type('runtime_meta_fallback', (), {
         'AGENT_NAMES': ('lider', 'autor', 'implementador', 'revisor'),
+        'ADAPTER_NAMES': ('claude-code', 'agents-md', 'git-hooks'),
+        'DEFAULT_ADAPTER': 'claude-code',
+        'AGENT_ENV_VARS': (
+            'CLAUDECODE', 'CODEX_CLI', 'CODEX_SANDBOX', 'GEMINI_CLI',
+            'CURSOR_AGENT', 'OPENCODE', 'WINDSURF_AGENT', 'MICROSDD_AGENT_SESSION',
+        ),
         'DEFAULT_MODEL': 'claude-opus-5-5',
         'DEFAULT_EFFORT': 'medium',
         'DEFAULT_PROFILE_ID': 'opus-5-5-medium',
@@ -122,6 +136,7 @@ def _inline_runtime_meta_fallback():
         'parse_frontmatter': staticmethod(parse_fm),
         'unquote_yaml_scalar': staticmethod(unquote),
         'apply_frontmatter_fields': staticmethod(apply_fm),
+        'detect_agent_env': staticmethod(detect_agent),
     })()
 
 
@@ -145,6 +160,10 @@ EFFORTS = _rmeta.EFFORTS
 PROFILE_STATUSES = _rmeta.PROFILE_STATUSES
 BUILTIN_PROFILES = _rmeta.BUILTIN_PROFILES
 AGENT_NAMES = _rmeta.AGENT_NAMES
+ADAPTER_NAMES = getattr(_rmeta, 'ADAPTER_NAMES', ('claude-code', 'agents-md', 'git-hooks'))
+DEFAULT_ADAPTER = getattr(_rmeta, 'DEFAULT_ADAPTER', 'claude-code')
+AGENT_ENV_VARS = getattr(_rmeta, 'AGENT_ENV_VARS', ('CLAUDECODE',))
+detect_agent_env = _rmeta.detect_agent_env
 FRONTMATTER_RE = _rmeta.FRONTMATTER_RE
 _clone_profile = _rmeta.clone_profile
 parse_frontmatter = _rmeta.parse_frontmatter
@@ -163,7 +182,7 @@ NOTE_IN_CMD_RE = re.compile(r'@note:[a-zA-Z0-9_-]+')
 NOTE_PHASES = ('spec', 'close', 'seal', 'seal-reduce', 'allow-test', 'odd-retry', 'rewrite-core')
 _LOCK_DEPTH = 0
 CORE_SHRINK_MAX_NET = 100
-CORE_PATHS = ('.microharness/sdd.py', '.claude/hooks/pretool.py')
+CORE_PATHS = ('.microharness/sdd.py', '.microharness/policy.py', '.claude/hooks/pretool.py')
 RELEASE_PATH_EXACT = frozenset({
     'CHANGELOG.md', 'pyproject.toml', 'assets/proceso-versionado.md', '.microharness/sdd.py',
 })
@@ -273,6 +292,18 @@ def _load_detect_mod():
 
 
 _detect = _load_detect_mod()
+
+
+def _load_policy_mod():
+    path = Path(__file__).resolve().parent / 'policy.py'
+    if not path.is_file():
+        raise RuntimeError(f'No se pudo cargar {path}')
+    spec = importlib.util.spec_from_file_location('_microsdd_policy', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 # Lista blanca de prefijos de argv para testing.commands y mutation.command (comparación exacta de tokens).
 TEST_COMMANDS = (
@@ -553,7 +584,7 @@ def config() -> dict:
         if not isinstance(data, dict):
             raise ValueError('.microharness/config.json: debe ser un objeto JSON')
         allowed = {
-            'model', 'effort', 'profile', 'profiles', 'agents', 'agent_may_approve',
+            'model', 'effort', 'profile', 'profiles', 'agents', 'adapters', 'agent_may_approve',
             'odd_max_retries', 'odd_rewrite_percent', 'rdd_max_files', 'rdd_max_lines',
             'reverify_on_close', 'verification_ttl_s', 'deterministic_env', 'metrics',
         }
@@ -568,6 +599,20 @@ def config() -> dict:
             raise ValueError('.microharness/config.json: profile debe ser una cadena no vacía')
         if 'agents' in data:
             top_agents = _validate_agent_overrides(data['agents'], '.microharness/config.json: agents')
+        if 'adapters' in data:
+            raw_adapters = data['adapters']
+            if not isinstance(raw_adapters, list) or not raw_adapters:
+                raise ValueError('.microharness/config.json: adapters debe ser una lista no vacía')
+            seen_adapters: set[str] = set()
+            for item in raw_adapters:
+                if not isinstance(item, str) or item not in ADAPTER_NAMES:
+                    raise ValueError(
+                        f'.microharness/config.json: adaptador inválido {item!r} '
+                        f'(admitidos: {", ".join(ADAPTER_NAMES)})')
+                if item in seen_adapters:
+                    raise ValueError(f'.microharness/config.json: adaptador duplicado: {item}')
+                seen_adapters.add(item)
+            cfg['adapters'] = list(raw_adapters)
         if 'agent_may_approve' in data and not isinstance(data['agent_may_approve'], bool):
             raise ValueError('.microharness/config.json: agent_may_approve debe ser un booleano')
         if 'reverify_on_close' in data and not isinstance(data['reverify_on_close'], bool):
@@ -1618,8 +1663,30 @@ def cmd_correct(message: str | None) -> None:
     print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
 
 
+def detect_installed_adapters() -> list[str]:
+    """Detecta qué adaptadores de arnés están presentes en el repositorio."""
+    found: set[str] = set()
+    install_path = MEMORY.parent / 'install.json'
+    if install_path.is_file():
+        try:
+            record = json.loads(install_path.read_text(encoding='utf-8'))
+            if isinstance(record, dict) and isinstance(record.get('adapters'), list):
+                for item in record['adapters']:
+                    if item in ADAPTER_NAMES:
+                        found.add(item)
+        except (OSError, ValueError):
+            pass
+    if (ROOT / '.claude' / 'settings.json').is_file() or (ROOT / '.claude' / 'hooks' / 'pretool.py').is_file():
+        found.add('claude-code')
+    if (ROOT / 'AGENTS.microsdd.md').is_file():
+        found.add('agents-md')
+    if (ROOT / '.microharness' / 'hooks' / 'pre-commit').is_file():
+        found.add('git-hooks')
+    return [name for name in ADAPTER_NAMES if name in found]
+
+
 def cmd_doctor(as_json: bool = False) -> int:
-    """Diagnóstico de solo lectura: config, modelos/perfiles, alineación runtime, skills, docs y memoria."""
+    """Diagnóstico de solo lectura: config, modelos/perfiles, adaptadores, runtime, skills, docs y memoria."""
     errors: list[str] = []
     cfg: dict | None = None
     with git_snapshot_scope():
@@ -1637,9 +1704,11 @@ def cmd_doctor(as_json: bool = False) -> int:
             except (OSError, ValueError) as err:
                 errors.append(f'Memoria ilegible: {err}')
         skills = discover_skills()
+    adapters = detect_installed_adapters()
     payload = {
         'ok': not errors,
         'version': __version__,
+        'adapters': adapters,
         'profile': cfg['profile'] if cfg else None,
         'profile_status': cfg['profile_status'] if cfg else None,
         'model': cfg['model'] if cfg else None,
@@ -1653,6 +1722,7 @@ def cmd_doctor(as_json: bool = False) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if not errors else 1
     print(f'MicroSDD {__version__} · doctor')
+    print('Adaptadores detectados: ' + (', '.join(adapters) if adapters else '(ninguno)'))
     if cfg is not None:
         print(f"Perfil activo: {cfg['profile']} ({cfg['profile_status']}) -> "
               f"{cfg['model']} / {cfg['effort']}")
@@ -2419,8 +2489,9 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
 
 
 def require_human_terminal(action: str) -> None:
-    """approve/seal/allow-test-command solo en terminal interactiva fuera de Claude Code."""
-    if 'CLAUDECODE' in os.environ or sys.stdin is None or not sys.stdin.isatty():
+    """approve/seal/allow-test-command solo en terminal interactiva fuera de sesión de agente."""
+    detected_env = detect_agent_env()
+    if detected_env is not None or sys.stdin is None or not sys.stdin.isatty():
         if action == 'seal':
             suffix = 'seal <slug> --by <nombre> --evidence <texto|@note:id>'
         elif action == 'approve':
@@ -2432,8 +2503,10 @@ def require_human_terminal(action: str) -> None:
         else:
             suffix = '<subcomando>'
         hint = _example_sdd_command(suffix)
+        env_detail = f' (entorno de agente: {detected_env})' if detected_env else ''
         raise ValueError(f'{action} es una decisión humana: ejecútalo tú en una terminal '
-                         f'interactiva, fuera de Claude Code (p. ej. {hint}).')
+                         f'interactiva, fuera de Claude Code o sesión de agente{env_detail} '
+                         f'(p. ej. {hint}).')
 
 
 def note_ref_id(evidence: str) -> str | None:
@@ -3203,6 +3276,73 @@ def cmd_lint_init(apply: bool = False, stacks: list[str] | None = None) -> int:
     return 0
 
 
+def cmd_guard(role: str | None = None, action: str | None = None, path: str | None = None,
+              cmd: str | None = None, diff: bool = False, staged: bool = False,
+              as_json: bool = False) -> int:
+    """Evalúa reglas canónicas del arnés sobre una acción puntual o un diff/índice Git."""
+    is_diff_mode = bool(diff or staged)
+    if is_diff_mode and any(x is not None for x in (action, path, cmd)):
+        raise ValueError('guard: usa --diff/--staged o bien --role/--action, no ambos.')
+    policy = _load_policy_mod()
+    if is_diff_mode:
+        errors = list(policy.evaluate_diff_guard(ROOT, role=role, staged_only=bool(staged)))
+        if staged and role is None:
+            if MEMORY.is_file():
+                try:
+                    errors.extend(memory_integrity(load(MEMORY)))
+                except (OSError, ValueError) as err:
+                    errors.append(f'Memoria ilegible: {err}')
+            active_specs = policy._find_active_specs(ROOT)
+            run_hygiene = True
+            if len(active_specs) == 1:
+                val_cfg = active_specs[0].get('validation')
+                if isinstance(val_cfg, dict) and val_cfg.get('diff_hygiene') is False:
+                    run_hygiene = False
+            if run_hygiene:
+                staged_files, git_err = policy._git_changed_files(ROOT, staged_only=True)
+                if not git_err and staged_files:
+                    errors.extend(_val.diff_hygiene_errors(ROOT, staged_files, ['**'], lambda _r, _p: True))
+        deduped: list[str] = []
+        for err in errors:
+            if err not in deduped:
+                deduped.append(err)
+        if as_json:
+            print(json.dumps({
+                'ok': not deduped,
+                'mode': 'diff',
+                'staged': bool(staged),
+                'role': role,
+                'errors': deduped,
+            }, ensure_ascii=False, indent=2))
+        elif deduped:
+            for err in deduped:
+                print('ERROR:', err, file=sys.stderr)
+        else:
+            print('OK: guard diff sin violaciones.')
+        return 0 if not deduped else 1
+
+    if not role or not action:
+        raise ValueError('guard requiere --diff/--staged o bien --role y --action.')
+    act_low = action.strip().lower()
+    if act_low in ('edit', 'write', 'multiedit') and not path:
+        raise ValueError(f'guard --action {action} requiere --path.')
+    if act_low in ('shell', 'bash', 'exec', 'powershell') and not cmd:
+        raise ValueError(f'guard --action {action} requiere --cmd.')
+    event = {'role': role, 'action': action, 'path': path, 'command': cmd, 'cwd': str(ROOT)}
+    reason = policy.evaluate_tool_call(event)
+    if as_json:
+        print(json.dumps({
+            'ok': reason is None,
+            'decision': 'allow' if reason is None else 'deny',
+            'reason': reason,
+        }, ensure_ascii=False, indent=2))
+    elif reason is None:
+        print('OK: permitido.')
+    else:
+        print('ERROR:', reason, file=sys.stderr)
+    return 0 if reason is None else 1
+
+
 def main() -> int:
     _configure_stdio_utf8()
     p = argparse.ArgumentParser(description='MicroSDD · validación y memoria, no orquestación LLM')
@@ -3242,6 +3382,14 @@ def main() -> int:
     lint_init_p.add_argument('--dry-run', action='store_true')
     lint_init_p.add_argument('--apply', action='store_true')
     lint_init_p.add_argument('--stack', action='append', choices=('python', 'js-ts', 'go', 'rust', 'kotlin'))
+    grd_p = sub.add_parser('guard')
+    grd_p.add_argument('--role')
+    grd_p.add_argument('--action', choices=('edit', 'write', 'shell', 'read'))
+    grd_p.add_argument('--path')
+    grd_p.add_argument('--cmd')
+    grd_p.add_argument('--diff', action='store_true')
+    grd_p.add_argument('--staged', action='store_true')
+    grd_p.add_argument('--json', action='store_true', dest='as_json')
     sym_p = sub.add_parser('symbols'); sym_p.add_argument('paths', nargs='*', metavar='ruta')
     args = p.parse_args()
     try:
@@ -3290,6 +3438,11 @@ def main() -> int:
                 if args.dry_run and args.apply:
                     raise ValueError('Usa --dry-run o --apply, no ambos.')
                 return cmd_lint_init(apply=args.apply, stacks=args.stack)
+        elif args.command == 'guard':
+            return cmd_guard(
+                role=args.role, action=args.action, path=args.path, cmd=args.cmd,
+                diff=args.diff, staged=args.staged, as_json=args.as_json,
+            )
         elif args.command == 'symbols':
             print(json.dumps(symbols(args.paths), separators=(',', ':')))
         return 0

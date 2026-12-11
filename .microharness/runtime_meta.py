@@ -1,9 +1,22 @@
 """Metadatos de runtime, perfiles integrados y frontmatter YAML compartidos por sdd.py e installer.py."""
 from __future__ import annotations
 
+import os
 import re
 
 AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
+ADAPTER_NAMES = ('claude-code', 'agents-md', 'git-hooks')
+DEFAULT_ADAPTER = 'claude-code'
+AGENT_ENV_VARS = (
+    'CLAUDECODE',
+    'CODEX_CLI',
+    'CODEX_SANDBOX',
+    'GEMINI_CLI',
+    'CURSOR_AGENT',
+    'OPENCODE',
+    'WINDSURF_AGENT',
+    'MICROSDD_AGENT_SESSION',
+)
 DEFAULT_MODEL = 'claude-opus-5-5'  # perfil default probado; catálogo activo abajo
 DEFAULT_EFFORT = 'medium'
 DEFAULT_PROFILE_ID = 'opus-5-5-medium'
@@ -118,3 +131,12 @@ def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
         if key not in seen:
             new_lines.append(f'{key}: {value}')
     return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
+
+
+def detect_agent_env(env: dict[str, str] | None = None) -> str | None:
+    """Devuelve la primera variable de sesión de agente presente en env, o None."""
+    target_env = os.environ if env is None else env
+    for var in AGENT_ENV_VARS:
+        if var in target_env:
+            return var
+    return None
