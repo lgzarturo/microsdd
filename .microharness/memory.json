@@ -15,6 +15,11 @@
         "for_task": "release-v1-9-0",
         "for_phase": "spec",
         "used_at": "2026-12-11T07:27:19+00:00"
+      },
+      {
+        "at": "2026-12-11T07:34:39+00:00",
+        "fact": "Release 1.9.0 publicado: tag v1.9.0 sobre e187d08; https://github.com/lgzarturo/microsdd/releases/tag/v1.9.0",
+        "evidence": "gh release create v1.9.0 ejecutado 2026-12-11"
       }
     ],
     "decisions": [],
