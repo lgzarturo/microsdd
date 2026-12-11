@@ -90,6 +90,7 @@ HARNESS_FILES = (
     '.claude/skills/sdd-security/references/herramientas-bloqueo.md',
     '.microharness/sdd.py',
     '.microharness/paths.py',
+    '.microharness/runtime_meta.py',
     '.microharness/python.sh',
     '.microharness/python.ps1',
     '.microharness/python.cmd',

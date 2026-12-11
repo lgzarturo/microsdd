@@ -32,70 +32,119 @@ SUBJECT_RE = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?: ')
 FINAL_TAG_RE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 RELEASE_VERSION_RE = re.compile(r'^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$')
 LOCK_TIMEOUT = 10.0
-DEFAULT_MODEL = 'claude-opus-5-5'  # perfil default probado; catálogo activo abajo
-DEFAULT_EFFORT = 'medium'
-DEFAULT_PROFILE_ID = 'opus-5-5-medium'
 DEFAULT_ODD_MAX_RETRIES = 3
 DEFAULT_ODD_REWRITE_PERCENT = 80
 DEFAULT_RDD_MAX_FILES = 20
 DEFAULT_RDD_MAX_LINES = 500
-EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-PROFILE_STATUSES = ('probado', 'experimental')
-# Solo opus-5-5-medium está verificado en la práctica (eval-esfuerzo.md no ejecutado).
-# Catálogo alineado con los modelos activos de Claude (noviembre 2026):
-# Fable 5.2 (default high), Opus 5.5 (default medium), Sonnet 5.5 (default high), Haiku 5.5 (default medium).
-BUILTIN_PROFILES = {
-    DEFAULT_PROFILE_ID: {
-        'status': 'probado',
-        'model': DEFAULT_MODEL,
-        'effort': DEFAULT_EFFORT,
-    },
-    'opus-5-5-high': {
-        'status': 'experimental',
-        'model': 'claude-opus-5-5',
-        'effort': 'high',
-    },
-    'fable-5-2-high': {
-        'status': 'experimental',
-        'model': 'claude-fable-5-2',
-        'effort': 'high',
-    },
-    'sonnet-5-5-high': {
-        'status': 'experimental',
-        'model': 'claude-sonnet-5-5',
-        'effort': 'high',
-    },
-    'sonnet-5-5-medium': {
-        'status': 'experimental',
-        'model': 'claude-sonnet-5-5',
-        'effort': 'medium',
-    },
-    'haiku-5-5-medium': {
-        'status': 'experimental',
-        'model': 'claude-haiku-5-5',
-        'effort': 'medium',
-    },
-    'hybrid-opus-sonnet': {
-        'status': 'experimental',
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
-            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+DEFAULT_REVERIFY_ON_CLOSE = False
+DEFAULT_VERIFICATION_TTL_S = 900
+
+
+def _inline_runtime_meta_fallback():
+    """Fallback si sdd.py se ejecuta aislado sin runtime_meta.py hermano."""
+    frontmatter_re = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+    profiles = {
+        'opus-5-5-medium': {'status': 'probado', 'model': 'claude-opus-5-5', 'effort': 'medium'},
+        'opus-5-5-high': {'status': 'experimental', 'model': 'claude-opus-5-5', 'effort': 'high'},
+        'fable-5-2-high': {'status': 'experimental', 'model': 'claude-fable-5-2', 'effort': 'high'},
+        'sonnet-5-5-high': {'status': 'experimental', 'model': 'claude-sonnet-5-5', 'effort': 'high'},
+        'sonnet-5-5-medium': {'status': 'experimental', 'model': 'claude-sonnet-5-5', 'effort': 'medium'},
+        'haiku-5-5-medium': {'status': 'experimental', 'model': 'claude-haiku-5-5', 'effort': 'medium'},
+        'hybrid-opus-sonnet': {
+            'status': 'experimental', 'model': 'claude-opus-5-5', 'effort': 'medium',
+            'agents': {
+                'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
+                'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+            },
         },
-    },
-    'hybrid-fable-opus': {
-        'status': 'experimental',
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
-            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+        'hybrid-fable-opus': {
+            'status': 'experimental', 'model': 'claude-opus-5-5', 'effort': 'medium',
+            'agents': {
+                'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+                'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+            },
         },
-    },
-}
-AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
-FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+    }
+
+    def clone_profile(prof: dict) -> dict:
+        cloned = {k: v for k, v in prof.items() if k != 'agents'}
+        if 'agents' in prof:
+            cloned['agents'] = {role: dict(ov) for role, ov in prof['agents'].items()}
+        return cloned
+
+    def parse_fm(text: str) -> dict[str, str]:
+        m = frontmatter_re.match(text)
+        if not m:
+            return {}
+        out: dict[str, str] = {}
+        for line in m.group(1).splitlines():
+            if not line.strip() or line[0].isspace() or line.lstrip().startswith('#') or ':' not in line:
+                continue
+            k, _, v = line.partition(':')
+            out[k.strip()] = v.strip()
+        return out
+
+    def unquote(val: str) -> str:
+        return val[1:-1] if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"') else val
+
+    def apply_fm(text: str, updates: dict[str, str]) -> str:
+        m = frontmatter_re.match(text)
+        body, lines = (text[m.end():], m.group(1).splitlines()) if m else (text, [])
+        seen, new_lines = set(), []
+        for line in lines:
+            if ':' in line and not line[0].isspace():
+                k = line.partition(':')[0].strip()
+                if k in updates:
+                    new_lines.append(f'{k}: {updates[k]}')
+                    seen.add(k)
+                    continue
+            new_lines.append(line)
+        for k, v in updates.items():
+            if k not in seen:
+                new_lines.append(f'{k}: {v}')
+        return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
+
+    return type('runtime_meta_fallback', (), {
+        'AGENT_NAMES': ('lider', 'autor', 'implementador', 'revisor'),
+        'DEFAULT_MODEL': 'claude-opus-5-5',
+        'DEFAULT_EFFORT': 'medium',
+        'DEFAULT_PROFILE_ID': 'opus-5-5-medium',
+        'EFFORTS': ('low', 'medium', 'high', 'xhigh', 'max'),
+        'PROFILE_STATUSES': ('probado', 'experimental'),
+        'BUILTIN_PROFILES': profiles,
+        'FRONTMATTER_RE': frontmatter_re,
+        'clone_profile': staticmethod(clone_profile),
+        'parse_frontmatter': staticmethod(parse_fm),
+        'unquote_yaml_scalar': staticmethod(unquote),
+        'apply_frontmatter_fields': staticmethod(apply_fm),
+    })()
+
+
+def _load_runtime_meta_mod():
+    path = Path(__file__).resolve().parent / 'runtime_meta.py'
+    if not path.is_file():
+        return _inline_runtime_meta_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_runtime_meta', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_rmeta = _load_runtime_meta_mod()
+DEFAULT_MODEL = _rmeta.DEFAULT_MODEL
+DEFAULT_EFFORT = _rmeta.DEFAULT_EFFORT
+DEFAULT_PROFILE_ID = _rmeta.DEFAULT_PROFILE_ID
+EFFORTS = _rmeta.EFFORTS
+PROFILE_STATUSES = _rmeta.PROFILE_STATUSES
+BUILTIN_PROFILES = _rmeta.BUILTIN_PROFILES
+AGENT_NAMES = _rmeta.AGENT_NAMES
+FRONTMATTER_RE = _rmeta.FRONTMATTER_RE
+_clone_profile = _rmeta.clone_profile
+parse_frontmatter = _rmeta.parse_frontmatter
+_unquote_yaml_scalar = _rmeta.unquote_yaml_scalar
+apply_frontmatter_fields = _rmeta.apply_frontmatter_fields
 SKILL_FRONTMATTER_KEYS = frozenset({
     'name', 'description', 'argument-hint', 'disable-model-invocation',
     'user-invocable', 'allowed-tools', 'model', 'effort', 'context', 'agent', 'hooks',
@@ -345,13 +394,6 @@ def _validate_agent_overrides(raw: object, tag: str) -> dict[str, dict[str, str]
     return normalized
 
 
-def _clone_profile(prof: dict) -> dict:
-    cloned = {k: v for k, v in prof.items() if k != 'agents'}
-    if 'agents' in prof:
-        cloned['agents'] = {role: dict(ov) for role, ov in prof['agents'].items()}
-    return cloned
-
-
 def _validate_profile_entry(name: str, prof: object) -> dict:
     tag = f'.microharness/config.json: profiles.{name}'
     if not isinstance(prof, dict):
@@ -372,52 +414,6 @@ def _validate_profile_entry(name: str, prof: object) -> dict:
     if 'agents' in prof:
         entry['agents'] = _validate_agent_overrides(prof['agents'], f'{tag}.agents')
     return entry
-
-
-def parse_frontmatter(text: str) -> dict[str, str]:
-    match = FRONTMATTER_RE.match(text)
-    if not match:
-        return {}
-    fields: dict[str, str] = {}
-    for line in match.group(1).splitlines():
-        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
-            continue
-        if ':' not in line:
-            continue
-        key, _, value = line.partition(':')
-        fields[key.strip()] = value.strip()
-    return fields
-
-
-def _unquote_yaml_scalar(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
-    return value
-
-
-def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
-    """Actualiza o inserta claves de frontmatter YAML mínimo (una línea por clave)."""
-    match = FRONTMATTER_RE.match(text)
-    if match:
-        body = text[match.end():]
-        lines = match.group(1).splitlines()
-    else:
-        body = text
-        lines = []
-    seen: set[str] = set()
-    new_lines: list[str] = []
-    for line in lines:
-        if ':' in line and not line[0].isspace():
-            key = line.partition(':')[0].strip()
-            if key in updates:
-                new_lines.append(f'{key}: {updates[key]}')
-                seen.add(key)
-                continue
-        new_lines.append(line)
-    for key, value in updates.items():
-        if key not in seen:
-            new_lines.append(f'{key}: {value}')
-    return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
 def _effective_agent_runtime(base_model: str, base_effort: str,
@@ -466,6 +462,8 @@ def config() -> dict:
         'odd_rewrite_percent': DEFAULT_ODD_REWRITE_PERCENT,
         'rdd_max_files': DEFAULT_RDD_MAX_FILES,
         'rdd_max_lines': DEFAULT_RDD_MAX_LINES,
+        'reverify_on_close': DEFAULT_REVERIFY_ON_CLOSE,
+        'verification_ttl_s': DEFAULT_VERIFICATION_TTL_S,
     }
     data: dict = {}
     top_agents: dict[str, dict[str, str]] = {}
@@ -479,7 +477,7 @@ def config() -> dict:
         allowed = {
             'model', 'effort', 'profile', 'profiles', 'agents', 'agent_may_approve',
             'odd_max_retries', 'odd_rewrite_percent', 'rdd_max_files', 'rdd_max_lines',
-            'metrics',
+            'reverify_on_close', 'verification_ttl_s', 'metrics',
         }
         unknown = sorted(set(data) - allowed)
         if unknown:
@@ -494,6 +492,8 @@ def config() -> dict:
             top_agents = _validate_agent_overrides(data['agents'], '.microharness/config.json: agents')
         if 'agent_may_approve' in data and not isinstance(data['agent_may_approve'], bool):
             raise ValueError('.microharness/config.json: agent_may_approve debe ser un booleano')
+        if 'reverify_on_close' in data and not isinstance(data['reverify_on_close'], bool):
+            raise ValueError('.microharness/config.json: reverify_on_close debe ser un booleano')
         if 'metrics' in data:
             if not isinstance(data['metrics'], dict):
                 raise ValueError('.microharness/config.json: metrics debe ser un objeto')
@@ -510,6 +510,7 @@ def config() -> dict:
         _positive_int(data, 'odd_rewrite_percent', 50, 100)
         _positive_int(data, 'rdd_max_files', 1, 200)
         _positive_int(data, 'rdd_max_lines', 1, 10000)
+        _positive_int(data, 'verification_ttl_s', 0, 86400)
         if 'profiles' in data:
             if not isinstance(data['profiles'], dict) or not data['profiles']:
                 raise ValueError('.microharness/config.json: profiles debe ser un objeto no vacío')
@@ -520,7 +521,8 @@ def config() -> dict:
                 merged[name.strip()] = _validate_profile_entry(name.strip(), prof)
             cfg['profiles'] = merged
         for key in ('agent_may_approve', 'odd_max_retries', 'odd_rewrite_percent',
-                    'rdd_max_files', 'rdd_max_lines', 'metrics'):
+                    'rdd_max_files', 'rdd_max_lines', 'reverify_on_close', 'verification_ttl_s',
+                    'metrics'):
             if key in data:
                 cfg[key] = data[key]
     profiles = cfg['profiles']
@@ -930,7 +932,181 @@ normalized_rel = _paths.normalized_rel
 path_allowed = _paths.path_allowed
 
 
+_ACTIVE_GIT_SNAPSHOT = None
+
+
+class _GitSnapshot:
+    """Caché scoped por invocación para evitar subprocesos git redundantes."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._git_ok_val: bool | None = None
+        self._has_head_val: bool | None = None
+        self._diff_files_val: list[str] | None = None
+        self._tracked_files_val: list[str] | None = None
+        self._numstat_val: dict[str, tuple[int, int]] | None = None
+        self._head_blobs: dict[str, bytes | None] = {}
+        self._head_memory_cache: dict[str, str | Exception] = {}
+
+    def git_ok(self) -> bool:
+        if self._git_ok_val is None:
+            if (self.root / '.git').exists():
+                self._git_ok_val = True
+            else:
+                self._git_ok_val = subprocess.run(
+                    ['git', 'rev-parse', '--is-inside-work-tree'],
+                    cwd=self.root, capture_output=True, text=True).returncode == 0
+        return self._git_ok_val
+
+    def has_head(self) -> bool:
+        if self._has_head_val is None:
+            if not self.git_ok():
+                self._has_head_val = False
+            else:
+                self._has_head_val = subprocess.run(
+                    ['git', 'rev-parse', '--verify', 'HEAD'],
+                    cwd=self.root, capture_output=True, text=True).returncode == 0
+        return self._has_head_val
+
+    def diff_files(self) -> list[str]:
+        if self._diff_files_val is None:
+            if not self.git_ok():
+                self._diff_files_val = []
+            else:
+                files: set[str] = set()
+                if self.has_head():
+                    files.update(n for n in _run_git(['git', 'diff', '--name-only', '-z', 'HEAD']).split('\0') if n)
+                files.update(n for n in _run_git(
+                    ['git', 'ls-files', '-z', '--others', '--exclude-standard']).split('\0') if n)
+                self._diff_files_val = sorted(files)
+        return list(self._diff_files_val)
+
+    def tracked_files(self) -> list[str]:
+        if self._tracked_files_val is None:
+            if not self.git_ok():
+                self._tracked_files_val = []
+            else:
+                self._tracked_files_val = sorted(n for n in _run_git(['git', 'ls-files', '-z']).split('\0') if n)
+        return list(self._tracked_files_val)
+
+    def numstat(self) -> dict[str, tuple[int, int]]:
+        if self._numstat_val is None:
+            stats: dict[str, tuple[int, int]] = {}
+            if self.git_ok() and self.has_head():
+                r = subprocess.run(
+                    ['git', 'diff', '--no-renames', '--numstat', '-z', 'HEAD'],
+                    cwd=self.root, capture_output=True, check=False)
+                if r.returncode == 0 and r.stdout:
+                    for raw in r.stdout.split(b'\0'):
+                        if not raw:
+                            continue
+                        parts = raw.decode('utf-8', errors='replace').split('\t', 2)
+                        if len(parts) < 3:
+                            continue
+                        added_s, deleted_s, rel_path = parts
+                        if added_s == '-' or deleted_s == '-':
+                            stats[rel_path] = (0, 0)
+                        else:
+                            stats[rel_path] = (int(added_s), int(deleted_s))
+            self._numstat_val = stats
+        return self._numstat_val
+
+    def _fallback_head_blob(self, relative: str) -> bytes | None:
+        show = subprocess.run(
+            ['git', 'show', f'HEAD:{relative}'], cwd=self.root,
+            capture_output=True, check=False)
+        return show.stdout if show.returncode == 0 else None
+
+    def preload_head_blobs(self, relatives: list[str]) -> None:
+        missing = [r for r in dict.fromkeys(relatives) if r not in self._head_blobs]
+        if not missing:
+            return
+        if not self.git_ok() or not self.has_head():
+            for rel in missing:
+                self._head_blobs[rel] = None
+            return
+        payload = ''.join(f'HEAD:{rel}\n' for rel in missing).encode('utf-8')
+        proc = subprocess.run(
+            ['git', 'cat-file', '--batch'], input=payload,
+            cwd=self.root, capture_output=True, check=False)
+        if proc.returncode != 0:
+            for rel in missing:
+                self._head_blobs[rel] = self._fallback_head_blob(rel)
+            return
+        out = proc.stdout
+        pos = 0
+        total = len(out)
+        parsed: dict[str, bytes | None] = {}
+        try:
+            for rel in missing:
+                nl = out.find(b'\n', pos)
+                if nl < 0:
+                    raise ValueError('batch truncated')
+                header = out[pos:nl]
+                pos = nl + 1
+                if header.endswith(b' missing') or header.endswith(b' ambiguous'):
+                    parsed[rel] = None
+                    continue
+                parts = header.rsplit(b' ', 2)
+                if len(parts) != 3:
+                    raise ValueError('unexpected batch header')
+                _oid, obj_type, size_b = parts
+                size = int(size_b)
+                if pos + size + 1 > total:
+                    raise ValueError('batch payload truncated')
+                content = out[pos:pos + size]
+                pos += size + 1
+                parsed[rel] = content if obj_type == b'blob' else None
+        except (ValueError, IndexError):
+            for rel in missing:
+                self._head_blobs[rel] = self._fallback_head_blob(rel)
+            return
+        self._head_blobs.update(parsed)
+
+    def head_blob(self, relative: str) -> bytes | None:
+        if relative not in self._head_blobs:
+            self.preload_head_blobs([relative])
+        return self._head_blobs.get(relative)
+
+    def head_memory_text(self, rel_mem: str) -> str:
+        if rel_mem not in self._head_memory_cache:
+            try:
+                self._head_memory_cache[rel_mem] = git('show', f'HEAD:{rel_mem}')
+            except (UnicodeDecodeError, ValueError, OSError) as err:
+                self._head_memory_cache[rel_mem] = err
+        cached = self._head_memory_cache[rel_mem]
+        if isinstance(cached, BaseException):
+            raise cached
+        return cached
+
+
+def _current_git_snapshot() -> _GitSnapshot | None:
+    snap = _ACTIVE_GIT_SNAPSHOT
+    if snap is not None and snap.root == ROOT:
+        return snap
+    return None
+
+
+@contextlib.contextmanager
+def git_snapshot_scope():
+    """Activa un snapshot Git reutilizable durante la operación actual (reentrante)."""
+    global _ACTIVE_GIT_SNAPSHOT
+    prev = _ACTIVE_GIT_SNAPSHOT
+    if prev is not None and prev.root == ROOT:
+        yield prev
+        return
+    snap = _GitSnapshot(ROOT)
+    _ACTIVE_GIT_SNAPSHOT = snap
+    try:
+        yield snap
+    finally:
+        _ACTIVE_GIT_SNAPSHOT = prev
+
+
 def _git_ok() -> bool:
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.git_ok()
     if (ROOT / '.git').exists():
         return True
     return subprocess.run(
@@ -939,6 +1115,9 @@ def _git_ok() -> bool:
 
 
 def _git_has_head() -> bool:
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.has_head()
     return subprocess.run(
         ['git', 'rev-parse', '--verify', 'HEAD'],
         cwd=ROOT, capture_output=True, text=True).returncode == 0
@@ -955,6 +1134,9 @@ def _run_git(command: list[str]) -> str:
 
 
 def diff_files() -> list[str]:
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.diff_files()
     if not _git_ok():
         return []
     files: set[str] = set()
@@ -967,6 +1149,9 @@ def diff_files() -> list[str]:
 
 def tracked_files() -> list[str]:
     """Archivos rastreados por Git en la raíz (sin untracked)."""
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.tracked_files()
     if not _git_ok():
         return []
     return sorted(n for n in _run_git(['git', 'ls-files', '-z']).split('\0') if n)
@@ -975,7 +1160,9 @@ def tracked_files() -> list[str]:
 def build_receipt(patterns: list[str]) -> dict:
     """Recibo RDD: huella de alcance + hash de archivos rastreados que coinciden."""
     files: dict[str, str] = {}
-    for relative in tracked_files():
+    with git_snapshot_scope():
+        tracked = tracked_files()
+    for relative in tracked:
         try:
             if not path_allowed(relative, patterns):
                 continue
@@ -1053,6 +1240,20 @@ def docs_placeholder_errors() -> list[str]:
 def file_line_delta(relative: str) -> tuple[int, int]:
     """(añadidas, eliminadas) de una ruta respecto a HEAD; untracked cuenta todo como añadido."""
     target = ROOT / relative
+    snap = _current_git_snapshot()
+    if snap is not None:
+        if not snap.git_ok():
+            return 0, 0
+        if snap.has_head():
+            stats = snap.numstat()
+            if relative in stats:
+                return stats[relative]
+            if snap.head_blob(relative) is not None:
+                return 0, 0
+        if not target.is_file():
+            return 0, 0
+        lines = target.read_text(encoding='utf-8', errors='replace').splitlines()
+        return len(lines), 0
     if not (ROOT / '.git').exists() and subprocess.run(
             ['git', 'rev-parse', '--is-inside-work-tree'], cwd=ROOT,
             capture_output=True, text=True).returncode != 0:
@@ -1108,6 +1309,12 @@ def core_shrink_errors(slug: str, memory: dict) -> tuple[list[str], list[str]]:
     """Errores de encogimiento y ids de notas rewrite-core a consumir si el check pasa."""
     errors: list[str] = []
     note_ids: list[str] = []
+    snap = _current_git_snapshot()
+    if snap is not None and snap.git_ok() and snap.has_head():
+        stats = snap.numstat()
+        missing = [r for r in CORE_PATHS if r not in stats]
+        if missing:
+            snap.preload_head_blobs(missing)
     for relative in CORE_PATHS:
         added, deleted = file_line_delta(relative)
         net_removed = deleted - added
@@ -1135,12 +1342,21 @@ def rdd_diff_line_errors(spec: dict) -> list[str]:
         changed = diff_files()
     except RuntimeError as err:
         return [str(err)]
+    candidates: list[str] = []
     for relative in changed:
         try:
             if not path_allowed(relative, patterns):
                 continue
         except ValueError:
             continue
+        candidates.append(relative)
+    snap = _current_git_snapshot()
+    if snap is not None and snap.git_ok() and snap.has_head() and candidates:
+        stats = snap.numstat()
+        missing = [r for r in candidates if r not in stats]
+        if missing:
+            snap.preload_head_blobs(missing)
+    for relative in candidates:
         added, _deleted = file_line_delta(relative)
         total += added
     if total > limit:
@@ -1153,13 +1369,20 @@ def version_mix_errors() -> list[str]:
     target = ROOT / relative
     if not target.is_file():
         return []
-    head = subprocess.run(
-        ['git', 'show', f'HEAD:{relative}'], cwd=ROOT,
-        capture_output=True, check=False)
-    if head.returncode != 0:
-        return []
+    snap = _current_git_snapshot()
+    if snap is not None:
+        head_bytes = snap.head_blob(relative)
+        if head_bytes is None:
+            return []
+    else:
+        head = subprocess.run(
+            ['git', 'show', f'HEAD:{relative}'], cwd=ROOT,
+            capture_output=True, check=False)
+        if head.returncode != 0:
+            return []
+        head_bytes = head.stdout
     try:
-        head_text = head.stdout.decode('utf-8')
+        head_text = head_bytes.decode('utf-8')
     except UnicodeDecodeError:
         return []
     work_text = target.read_text(encoding='utf-8')
@@ -1251,20 +1474,21 @@ def cmd_doctor(as_json: bool = False) -> int:
     """Diagnóstico de solo lectura: config, modelos/perfiles, alineación runtime, skills, docs y memoria."""
     errors: list[str] = []
     cfg: dict | None = None
-    try:
-        cfg = config()
-    except ValueError as err:
-        errors.append(str(err))
-    if cfg is not None:
-        errors.extend(runtime_alignment_errors(cfg))
-    errors.extend(skill_validation_errors())
-    errors.extend(docs_placeholder_errors())
-    if MEMORY.is_file():
+    with git_snapshot_scope():
         try:
-            errors.extend(memory_integrity(load(MEMORY)))
-        except (OSError, ValueError) as err:
-            errors.append(f'Memoria ilegible: {err}')
-    skills = discover_skills()
+            cfg = config()
+        except ValueError as err:
+            errors.append(str(err))
+        if cfg is not None:
+            errors.extend(runtime_alignment_errors(cfg))
+        errors.extend(skill_validation_errors())
+        errors.extend(docs_placeholder_errors())
+        if MEMORY.is_file():
+            try:
+                errors.extend(memory_integrity(load(MEMORY)))
+            except (OSError, ValueError) as err:
+                errors.append(f'Memoria ilegible: {err}')
+        skills = discover_skills()
     payload = {
         'ok': not errors,
         'version': __version__,
@@ -1550,8 +1774,10 @@ def _field(task, path: tuple[str, ...]):
 
 def memory_integrity(memory: dict) -> list[str]:
     # Detección relativa a HEAD: no impide editar memory.json; quien confirma fija la nueva base.
+    snap = _current_git_snapshot()
     try:
-        raw = git('show', f'HEAD:{MEMORY.relative_to(ROOT).as_posix()}')
+        rel_mem = MEMORY.relative_to(ROOT).as_posix()
+        raw: str | None = snap.head_memory_text(rel_mem) if snap is not None else git('show', f'HEAD:{rel_mem}')
     except UnicodeDecodeError:
         raw = None  # Existe en HEAD pero no es UTF-8 válido: ilegible, no «no aplica».
     except (ValueError, OSError):
@@ -1674,11 +1900,18 @@ def _fitness_rows(data: bytes) -> list[tuple[int, str, str, int]]:
 
 def _fitness_base(relative: str) -> dict[tuple[str, str], int]:
     """Mayor valor en HEAD por (función, medida); vacío si no hay versión analizable."""
-    show = subprocess.run(['git', 'show', f'HEAD:{relative}'], cwd=ROOT, capture_output=True, check=False)
-    if show.returncode:
-        return {}
+    snap = _current_git_snapshot()
+    if snap is not None:
+        head_bytes = snap.head_blob(relative)
+        if head_bytes is None:
+            return {}
+    else:
+        show = subprocess.run(['git', 'show', f'HEAD:{relative}'], cwd=ROOT, capture_output=True, check=False)
+        if show.returncode:
+            return {}
+        head_bytes = show.stdout
     try:
-        rows = _fitness_rows(show.stdout)
+        rows = _fitness_rows(head_bytes)
     except FITNESS_ANALYSIS_ERRORS:
         return {}
     base: dict[tuple[str, str], int] = {}
@@ -1716,15 +1949,21 @@ def fitness_errors(spec: dict) -> list[str]:
         changed = diff_files()
     except RuntimeError as err:
         return [str(err)]
-    for relative in changed:
+    candidates = [
+        relative for relative in changed
         if (relative.lower().endswith('.py') and path_allowed(relative, patterns)
-                and (ROOT / relative).is_file() and relative not in protected
-                and not path_allowed(relative, test_patterns)):
-            errors.extend(_fitness_file_errors(relative, limits))
+            and (ROOT / relative).is_file() and relative not in protected
+            and not path_allowed(relative, test_patterns))
+    ]
+    snap = _current_git_snapshot()
+    if snap is not None and candidates:
+        snap.preload_head_blobs(candidates)
+    for relative in candidates:
+        errors.extend(_fitness_file_errors(relative, limits))
     return errors
 
 
-def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
+def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, dict]:
     cfg = config()
     path, s, memory = task_files(slug)
     errors: list[str] = []
@@ -1735,7 +1974,7 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         if not entry.name.isascii():
             errors.append(f'Nombre de archivo no ASCII en spec/{slug}/: {entry.name}')
     if errors:
-        return errors
+        return errors, {}, s
     errors.extend(memory_integrity(memory))
     errors.extend(runtime_alignment_errors(cfg))
     errors.extend(skill_validation_errors())
@@ -1842,7 +2081,15 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         shrink_errs, _rewrite_notes = core_shrink_errors(slug, memory)
         errors.extend(shrink_errs)
         errors.extend(rdd_diff_line_errors(s))
+    return errors, testing, s
+
+
+def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
+    with git_snapshot_scope():
+        errors, testing, s = _validate_static(slug, scope=scope)
     if run and not errors:
+        mutation = testing.get('mutation', {})
+        min_tests = testing.get('min_tests', 1)
         commands = [(c, True) for c in testing['commands']]
         if mutation.get('enabled'):
             commands.append((mutation['command'], False))
@@ -1998,10 +2245,12 @@ def write_witness(path: Path, spec: dict, task_mem: dict) -> dict:
     close_app = approvals.get('close', {}) or {}
     receipt = task_mem.get('receipt') or {}
     sealed = task_mem.get('sealed_tests') or {}
-    final_code_fp = code_fingerprint(patterns)
+    with git_snapshot_scope():
+        final_code_fp = code_fingerprint(patterns)
+        current_diff = diff_files()
 
     touched: list[str] = []
-    for rel in diff_files():
+    for rel in current_diff:
         try:
             if not path_allowed(rel, patterns):
                 continue
@@ -2040,14 +2289,36 @@ def write_witness(path: Path, spec: dict, task_mem: dict) -> dict:
     return {'path': f'spec/{slug}/testigo.md', 'sha256': hash_file(witness_path), 'at': now()}
 
 
+def _verification_reusable(task_mem: dict, current_fp: str, ttl_s: int) -> bool:
+    """True si el recibo verification coincide con current_fp y sigue dentro del TTL."""
+    if ttl_s <= 0:
+        return False
+    ver = task_mem.get('verification')
+    if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
+        return False
+    raw_at = ver.get('at')
+    if not isinstance(raw_at, str) or not raw_at.strip():
+        return False
+    try:
+        verified_at = datetime.fromisoformat(raw_at)
+    except ValueError:
+        return False
+    if verified_at.tzinfo is None:
+        verified_at = verified_at.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - verified_at).total_seconds()
+    return -60 <= age <= ttl_s
+
+
 @memory_lock()
-def approve(slug: str, phase: str, by: str, evidence: str) -> None:
+def approve(slug: str, phase: str, by: str, evidence: str, *, force_run: bool = False) -> None:
     # Se registra una declaración, no una identidad autenticada. Requiere decisión humana explícita.
     maybe_require_human_terminal('approve', evidence, slug=slug, phase=phase, by=by)
-    _reject_if_memory_corrupt()
-    path, spec, memory = task_files(slug)
+    with git_snapshot_scope():
+        _reject_if_memory_corrupt()
+        path, spec, memory = task_files(slug)
     if not by.strip() or not evidence.strip():
         raise ValueError('Se requiere autor de aprobación y texto de evidencia explícita.')
+    reused_verification = False
     if phase == 'spec':
         if spec['state'] == 'terminado':
             raise ValueError('La tarea terminó; inicia una nueva spec para otro cambio.')
@@ -2061,9 +2332,17 @@ def approve(slug: str, phase: str, by: str, evidence: str) -> None:
         if memory['tasks'][slug].get('review') != 'APROBADO':
             raise ValueError('Falta revisión independiente APROBADO registrada.')
         expected = memory['tasks'][slug].get('review_fingerprint')
-        if expected != code_fingerprint(spec['scope']['allowed_paths']):
+        with git_snapshot_scope():
+            current_fp = code_fingerprint(spec['scope']['allowed_paths'])
+        if expected != current_fp:
             raise ValueError('El código cambió después de la revisión: requiere otra revisión.')
-        failures = validate(slug, run=True)
+        cfg = config()
+        reused_verification = (
+            not force_run
+            and not cfg['reverify_on_close']
+            and _verification_reusable(memory['tasks'][slug], current_fp, cfg['verification_ttl_s'])
+        )
+        failures = validate(slug, run=not reused_verification)
         if failures:
             raise ValueError('Puerta de calidad fallida: ' + '; '.join(failures))
     note_id = note_ref_id(evidence)
@@ -2080,7 +2359,10 @@ def approve(slug: str, phase: str, by: str, evidence: str) -> None:
         memory['tasks'][slug]['odd_retries'] = 0
         memory['tasks'][slug]['receipt'] = build_receipt(spec.get('scope', {}).get('allowed_paths', []))
         clear_rdd_runtime(slug)
-    memory['tasks'][slug]['events'].append({'at': now(), 'event': f'aprobación_{phase}', 'by': by})
+    event_entry: dict = {'at': now(), 'event': f'aprobación_{phase}', 'by': by}
+    if phase == 'close':
+        event_entry['verification_reused'] = reused_verification
+    memory['tasks'][slug]['events'].append(event_entry)
     if phase == 'spec':
         spec['state'] = 'proceso'
     else:
@@ -2110,25 +2392,26 @@ def approve(slug: str, phase: str, by: str, evidence: str) -> None:
 
 @memory_lock()
 def review(slug: str, verdict: str, evidence: str) -> None:
-    _reject_if_memory_corrupt()
-    path, spec, memory = task_files(slug)
-    if spec['state'] != 'proceso' or not memory['tasks'][slug]['approvals']['spec']:
-        raise ValueError('La tarea no está en proceso con spec aprobada.')
-    if not evidence.strip():
-        raise ValueError('Registra evidencia concreta del dictamen.')
-    task = memory['tasks'][slug]
-    if verdict == 'APROBADO':
-        current_fp = code_fingerprint(spec['scope']['allowed_paths'])
-        ver = task.get('verification')
-        if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
-            raise ValueError(
-                'Falta recibo de verificación de check --run con la huella actual; '
-                'ejecuta check --run antes de review APROBADO')
-    task['iterations'] += 1
-    if task['iterations'] > spec['max_iterations']:
-        raise ValueError('Se agotó max_iterations; requiere intervención humana.')
-    task['review'] = verdict
-    task['review_fingerprint'] = code_fingerprint(spec['scope']['allowed_paths']) if verdict == 'APROBADO' else None
+    with git_snapshot_scope():
+        _reject_if_memory_corrupt()
+        path, spec, memory = task_files(slug)
+        if spec['state'] != 'proceso' or not memory['tasks'][slug]['approvals']['spec']:
+            raise ValueError('La tarea no está en proceso con spec aprobada.')
+        if not evidence.strip():
+            raise ValueError('Registra evidencia concreta del dictamen.')
+        task = memory['tasks'][slug]
+        current_fp = code_fingerprint(spec['scope']['allowed_paths']) if verdict == 'APROBADO' else None
+        if verdict == 'APROBADO':
+            ver = task.get('verification')
+            if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
+                raise ValueError(
+                    'Falta recibo de verificación de check --run con la huella actual; '
+                    'ejecuta check --run antes de review APROBADO')
+        task['iterations'] += 1
+        if task['iterations'] > spec['max_iterations']:
+            raise ValueError('Se agotó max_iterations; requiere intervención humana.')
+        task['review'] = verdict
+        task['review_fingerprint'] = current_fp
     task['events'].append({'at': now(), 'event': 'revisión', 'verdict': verdict, 'evidence': evidence})
     if verdict == 'RECHAZADO' and task['iterations'] >= spec['max_iterations']:
         spec['state'] = 'pendiente'
@@ -2575,7 +2858,7 @@ def main() -> int:
     sub.add_parser('init')
     sub.add_parser('new').add_argument('slug')
     check = sub.add_parser('check'); check.add_argument('slug'); check.add_argument('--run', action='store_true'); check.add_argument('--no-scope', action='store_true')
-    ap = sub.add_parser('approve'); ap.add_argument('slug'); ap.add_argument('phase', choices=('spec', 'close')); ap.add_argument('--by', required=True); ap.add_argument('--evidence', required=True)
+    ap = sub.add_parser('approve'); ap.add_argument('slug'); ap.add_argument('phase', choices=('spec', 'close')); ap.add_argument('--by', required=True); ap.add_argument('--evidence', required=True); ap.add_argument('--force-run', action='store_true', help='Re-ejecuta pruebas en approve close aunque el recibo verification siga vigente.')
     rev = sub.add_parser('review'); rev.add_argument('slug'); rev.add_argument('verdict', choices=('APROBADO', 'RECHAZADO')); rev.add_argument('--evidence', required=True)
     se = sub.add_parser('seal'); se.add_argument('slug'); se.add_argument('--by', required=True); se.add_argument('--evidence', required=True)
     no = sub.add_parser('note')
@@ -2617,7 +2900,11 @@ def main() -> int:
             note_ids = pending_rewrite_notes(args.slug)
             consume_rewrite_notes(args.slug, note_ids)
             print('OK: spec, alcance, hashes y' + (' ejecución de pruebas.' if args.run else ' estructura.'))
-        elif args.command == 'approve': approve(args.slug, args.phase, args.by, args.evidence)
+        elif args.command == 'approve':
+            if args.force_run:
+                approve(args.slug, args.phase, args.by, args.evidence, force_run=True)
+            else:
+                approve(args.slug, args.phase, args.by, args.evidence)
         elif args.command == 'review': review(args.slug, args.verdict, args.evidence)
         elif args.command == 'seal': seal(args.slug, args.by, args.evidence)
         elif args.command == 'note':

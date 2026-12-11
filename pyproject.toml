@@ -31,6 +31,7 @@ packages = ["src/microsdd"]
 ".claude/skills/sdd-security/references/herramientas-bloqueo.md" = "microsdd/payload/.claude/skills/sdd-security/references/herramientas-bloqueo.md"
 ".microharness/sdd.py" = "microsdd/payload/.microharness/sdd.py"
 ".microharness/paths.py" = "microsdd/payload/.microharness/paths.py"
+".microharness/runtime_meta.py" = "microsdd/payload/.microharness/runtime_meta.py"
 ".microharness/python.sh" = "microsdd/payload/.microharness/python.sh"
 ".microharness/python.ps1" = "microsdd/payload/.microharness/python.ps1"
 ".microharness/python.cmd" = "microsdd/payload/.microharness/python.cmd"
@@ -53,6 +54,7 @@ include = [
   ".claude/skills/sdd-security/references/herramientas-bloqueo.md",
   ".microharness/sdd.py",
   ".microharness/paths.py",
+  ".microharness/runtime_meta.py",
   ".microharness/python.sh",
   ".microharness/python.ps1",
   ".microharness/python.cmd",

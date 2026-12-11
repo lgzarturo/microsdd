@@ -6,9 +6,10 @@
 | --- | --- |
 | `.microharness/sdd.py` | Controlador CLI sin dependencias: `init`, `new`, `check`, `approve`, `review`, `seal`, `note`, `allow-test-command`, `commit-check`, `release` (`propose`/`prepare`/`tag`), `correct`, `corrections`, `doctor`, `symbols` (experimental). Valida specs, alcance, fitness opcional, memoria vs `HEAD`, perfiles/overrides de modelo y contrato de skills. |
 | `.microharness/paths.py` | Normalización y matching anclado a la raíz segmento a segmento (`normalized_rel`, `path_allowed`) con soporte `**` recursivo compartido entre `sdd.py` y `.claude/hooks/pretool.py`. |
+| `.microharness/runtime_meta.py` | Metadatos compartidos de runtime (`BUILTIN_PROFILES`, `AGENT_NAMES`, `EFFORTS`, frontmatter YAML mínimo) consumidos por `sdd.py` y `installer.py`. |
 | `.microharness/python.sh` / `.ps1` / `.cmd` | Lanzadores multiplataforma que eligen el primer Python ≥ 3.10 (`MICROSDD_PYTHON` → `uv` → `python3`/`python` → `py -3`). |
 | `.microharness/memory.json` | Estado operativo versionable del proyecto: observaciones, decisiones, progreso, descubrimientos, aprobaciones, recibos RDD, sellos de pruebas, verificación, testigo y eventos. |
-| `.microharness/config.json` | Configuración humana opcional (fuente de verdad): `profile`, `model`, `effort`, `profiles`, `agents` (overrides por rol), `agent_may_approve`, límites ODD/RDD y opciones de `metrics`. |
+| `.microharness/config.json` | Configuración humana opcional (fuente de verdad): `profile`, `model`, `effort`, `profiles`, `agents` (overrides por rol), `agent_may_approve`, límites ODD/RDD, `reverify_on_close`/`verification_ttl_s` y opciones de `metrics`. |
 | `.microharness/metrics.py` / `bench.py` / `pricing.json` / `or_proxy.py` | Telemetría opcional (`harness-telemetry/v1`), suite de benchmark m2/A/B, catálogo de precios de modelos y proxy fail-closed OpenRouter. |
 | `.claude/hooks/pretool.py` | Guardia `PreToolUse` (best effort, NO sandbox). Fail-closed ante agente no reconocido, memoria faltante/corrupta, recibo RDD inválido, `config.json` corrupto o comando shell no parseable. Si la política permite, se abstiene (stdout vacío, sin `permissionDecision: allow`). |
 | `.claude/settings.json` | Agente predeterminado (`lider`), modelo/esfuerzo base y registro del hook `PreToolUse` con `onFailure: block`. |

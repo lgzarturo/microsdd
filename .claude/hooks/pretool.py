@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -30,6 +31,7 @@ LAUNCHERS = (
 HARNESS_EDITABLE = (
     '.microharness/sdd.py',
     '.microharness/paths.py',
+    '.microharness/runtime_meta.py',
     '.microharness/python.sh',
     '.microharness/python.ps1',
     '.microharness/python.cmd',
@@ -285,7 +287,8 @@ def path_key(rel: str, casefold: bool | None = None) -> str:
     return rel.casefold() if casefold else rel
 
 
-def changed_file_keys_vs_receipt(root: Path, receipt: dict) -> set[str]:
+def changed_file_keys_vs_receipt(root: Path, receipt: dict, *,
+                                 stat_cache: dict | None = None) -> set[str]:
     """Claves normalizadas de archivos del recibo cuyo hash actual difiere del sellado."""
     files = receipt.get('files') if isinstance(receipt, dict) else None
     if not isinstance(files, dict):
@@ -295,7 +298,37 @@ def changed_file_keys_vs_receipt(root: Path, receipt: dict) -> set[str]:
         if not isinstance(rel, str) or not isinstance(expected, str):
             continue
         path = root / rel
-        if not path.is_file() or file_digest(path) != expected:
+        try:
+            st = path.stat()
+        except OSError:
+            if stat_cache is not None:
+                stat_cache.pop(rel, None)
+            changed.add(path_key(rel))
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            if stat_cache is not None:
+                stat_cache.pop(rel, None)
+            changed.add(path_key(rel))
+            continue
+        actual: str | None = None
+        if stat_cache is not None:
+            cached = stat_cache.get(rel)
+            if (isinstance(cached, list) and len(cached) == 3
+                    and type(cached[0]) is int and type(cached[1]) is int
+                    and cached[0] == st.st_mtime_ns and cached[1] == st.st_size
+                    and isinstance(cached[2], str)):
+                actual = cached[2]
+        if actual is None:
+            try:
+                actual = file_digest(path)
+            except OSError:
+                if stat_cache is not None:
+                    stat_cache.pop(rel, None)
+                changed.add(path_key(rel))
+                continue
+            if stat_cache is not None:
+                stat_cache[rel] = [st.st_mtime_ns, st.st_size, actual]
+        if actual != expected:
             changed.add(path_key(rel))
     return changed
 
@@ -343,18 +376,26 @@ def runtime_path(root: Path) -> Path:
     return root / '.microharness' / RDD_RUNTIME_NAME
 
 
-def load_runtime_lines(root: Path, slug: str) -> int:
+def load_runtime_data(root: Path) -> dict:
+    """Lee rdd_runtime.json una sola vez; devuelve estructura segura si falta o es inválido."""
     path = runtime_path(root)
     if not path.is_file():
-        return 0
+        return {'tasks': {}}
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        loaded = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError, TypeError):
-        return 0
-    tasks = data.get('tasks') if isinstance(data, dict) else None
-    if not isinstance(tasks, dict):
-        return 0
-    entry = tasks.get(slug)
+        return {'tasks': {}}
+    if not isinstance(loaded, dict) or not isinstance(loaded.get('tasks'), dict):
+        return {'tasks': {}}
+    return loaded
+
+
+def save_runtime_data(root: Path, data: dict) -> None:
+    _write_runtime_atomic(runtime_path(root), data)
+
+
+def load_runtime_lines(root: Path, slug: str) -> int:
+    entry = load_runtime_data(root)['tasks'].get(slug)
     if isinstance(entry, dict) and type(entry.get('lines')) is int and not isinstance(entry.get('lines'), bool):
         return max(0, entry['lines'])
     return 0
@@ -378,17 +419,7 @@ def _write_runtime_atomic(path: Path, data: dict) -> None:
 
 
 def load_runtime_files(root: Path, slug: str) -> set[str]:
-    path = runtime_path(root)
-    if not path.is_file():
-        return set()
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError, TypeError):
-        return set()
-    tasks = data.get('tasks') if isinstance(data, dict) else None
-    if not isinstance(tasks, dict):
-        return set()
-    entry = tasks.get(slug)
+    entry = load_runtime_data(root)['tasks'].get(slug)
     files = entry.get('files') if isinstance(entry, dict) else None
     if not isinstance(files, list):
         return set()
@@ -397,25 +428,18 @@ def load_runtime_files(root: Path, slug: str) -> set[str]:
 
 def add_runtime_lines(root: Path, slug: str, delta: int, *, touched_rel: str | None = None) -> int:
     """Suma líneas aproximadas y registra archivos tocados por tarea en rdd_runtime.json."""
-    path = runtime_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data: dict = {'tasks': {}}
-    if path.is_file():
-        try:
-            loaded = json.loads(path.read_text(encoding='utf-8'))
-            if isinstance(loaded, dict) and isinstance(loaded.get('tasks'), dict):
-                data = loaded
-        except (OSError, ValueError, TypeError):
-            data = {'tasks': {}}
+    data = load_runtime_data(root)
     tasks = data.setdefault('tasks', {})
-    entry = tasks.get(slug) if isinstance(tasks.get(slug), dict) else {}
-    current = entry.get('lines') if type(entry.get('lines')) is int else 0
+    entry = dict(tasks.get(slug)) if isinstance(tasks.get(slug), dict) else {}
+    current = entry.get('lines') if type(entry.get('lines')) is int and not isinstance(entry.get('lines'), bool) else 0
     total = max(0, current) + max(0, delta)
     files_set = {f for f in (entry.get('files') or []) if isinstance(f, str) and f}
     if touched_rel:
         files_set.add(path_key(touched_rel))
-    tasks[slug] = {'lines': total, 'files': sorted(files_set)}
-    _write_runtime_atomic(path, data)
+    entry['lines'] = total
+    entry['files'] = sorted(files_set)
+    tasks[slug] = entry
+    save_runtime_data(root, data)
     return total
 
 
@@ -903,9 +927,18 @@ def run(event: dict) -> str | None:
                 return receipt_err or MSG_INVALID_RECEIPT
             if not path_in_patterns(rel, receipt['allowed_paths']):
                 return msg_outside_receipt(rel)
-            touched_keys = changed_file_keys_vs_receipt(root, receipt) | {
-                path_key(f) for f in load_runtime_files(root, slug)
+            rt_data = load_runtime_data(root)
+            rt_tasks = rt_data.setdefault('tasks', {})
+            rt_entry = rt_tasks.get(slug) if isinstance(rt_tasks.get(slug), dict) else {}
+            if (rt_entry.get('receipt_digest') == receipt['digest']
+                    and isinstance(rt_entry.get('stat_cache'), dict)):
+                stat_cache = dict(rt_entry['stat_cache'])
+            else:
+                stat_cache = {}
+            runtime_files = {
+                path_key(f) for f in (rt_entry.get('files') or []) if isinstance(f, str) and f
             }
+            touched_keys = changed_file_keys_vs_receipt(root, receipt, stat_cache=stat_cache) | runtime_files
             rel_key = path_key(rel)
             will_add = 0 if rel_key in touched_keys else 1
             if len(touched_keys) + will_add > cfg['rdd_max_files']:
@@ -914,12 +947,24 @@ def run(event: dict) -> str | None:
                     f'(límite rdd_max_files={cfg["rdd_max_files"]})')
             # Kill switch de líneas: acumula por tarea (defensa global; conteo aproximado).
             line_delta = estimate_edit_lines(tool, inputs)
-            used = load_runtime_lines(root, slug)
+            raw_lines = rt_entry.get('lines')
+            used = max(0, raw_lines) if type(raw_lines) is int and not isinstance(raw_lines, bool) else 0
             if used + line_delta > cfg['rdd_max_lines']:
                 return msg_kill_switch(
                     f'acumulado ~{used}+{line_delta} líneas en la tarea {slug} '
                     f'(límite rdd_max_lines={cfg["rdd_max_lines"]}; conteo aproximado)')
-            add_runtime_lines(root, slug, line_delta, touched_rel=rel)
+            if paths_casefold():
+                for k in [k for k in stat_cache if path_key(k) == rel_key]:
+                    stat_cache.pop(k, None)
+            else:
+                stat_cache.pop(rel, None)
+            rt_tasks[slug] = {
+                'lines': used + max(0, line_delta),
+                'files': sorted(runtime_files | {rel_key}),
+                'receipt_digest': receipt['digest'],
+                'stat_cache': stat_cache,
+            }
+            save_runtime_data(root, rt_data)
         elif agent == 'lider':
             if not cmp_rel.startswith(('docs/', 'spec/')):
                 return 'El líder no modifica código; delega al implementador.'

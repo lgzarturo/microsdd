@@ -45,6 +45,7 @@ MANIFEST = {
     ),
     '.microharness/sdd.py': '.microharness/sdd.py',
     '.microharness/paths.py': '.microharness/paths.py',
+    '.microharness/runtime_meta.py': '.microharness/runtime_meta.py',
     '.microharness/python.sh': '.microharness/python.sh',
     '.microharness/python.ps1': '.microharness/python.ps1',
     '.microharness/python.cmd': '.microharness/python.cmd',
@@ -76,37 +77,30 @@ AGENT_REL_PATHS = (
     '.claude/agents/implementador.md',
     '.claude/agents/revisor.md',
 )
-AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
-DEFAULT_MODEL = 'claude-opus-5-5'
-DEFAULT_EFFORT = 'medium'
-DEFAULT_PROFILE_ID = 'opus-5-5-medium'
-EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-# Réplica mínima de BUILTIN_PROFILES (.microharness/sdd.py) para resolver perfiles en install sin importar sdd.py.
-BUILTIN_PROFILES = {
-    DEFAULT_PROFILE_ID: {'model': DEFAULT_MODEL, 'effort': DEFAULT_EFFORT},
-    'opus-5-5-high': {'model': 'claude-opus-5-5', 'effort': 'high'},
-    'fable-5-2-high': {'model': 'claude-fable-5-2', 'effort': 'high'},
-    'sonnet-5-5-high': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
-    'sonnet-5-5-medium': {'model': 'claude-sonnet-5-5', 'effort': 'medium'},
-    'haiku-5-5-medium': {'model': 'claude-haiku-5-5', 'effort': 'medium'},
-    'hybrid-opus-sonnet': {
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
-            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
-        },
-    },
-    'hybrid-fable-opus': {
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
-            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
-        },
-    },
-}
-FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+def _load_runtime_meta():
+    for candidate in (
+            PAYLOAD / '.microharness' / 'runtime_meta.py',
+            Path(__file__).resolve().parents[2] / '.microharness' / 'runtime_meta.py',
+    ):
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location('_microsdd_runtime_meta_inst', candidate)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise RuntimeError('No se pudo cargar .microharness/runtime_meta.py')
+
+
+_rmeta = _load_runtime_meta()
+AGENT_NAMES = _rmeta.AGENT_NAMES
+DEFAULT_MODEL = _rmeta.DEFAULT_MODEL
+DEFAULT_EFFORT = _rmeta.DEFAULT_EFFORT
+DEFAULT_PROFILE_ID = _rmeta.DEFAULT_PROFILE_ID
+EFFORTS = _rmeta.EFFORTS
+BUILTIN_PROFILES = _rmeta.BUILTIN_PROFILES
+FRONTMATTER_RE = _rmeta.FRONTMATTER_RE
+parse_frontmatter = _rmeta.parse_frontmatter
+apply_frontmatter_fields = _rmeta.apply_frontmatter_fields
 BEGIN = '<!-- microsdd:begin -->'
 END = '<!-- microsdd:end -->'
 BLOCK = (BEGIN,
@@ -190,45 +184,6 @@ def target_runtime(target: Path) -> tuple[str, str]:
     """Modelo y esfuerzo efectivos desde config.json del destino (fuente de verdad) o defaults."""
     model, effort, _ = target_agent_runtimes(target)
     return model, effort
-
-
-def parse_frontmatter(text: str) -> dict[str, str]:
-    match = FRONTMATTER_RE.match(text)
-    if not match:
-        return {}
-    fields: dict[str, str] = {}
-    for line in match.group(1).splitlines():
-        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
-            continue
-        if ':' not in line:
-            continue
-        key, _, value = line.partition(':')
-        fields[key.strip()] = value.strip()
-    return fields
-
-
-def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
-    match = FRONTMATTER_RE.match(text)
-    if match:
-        body = text[match.end():]
-        lines = match.group(1).splitlines()
-    else:
-        body = text
-        lines = []
-    seen: set[str] = set()
-    new_lines: list[str] = []
-    for line in lines:
-        if ':' in line and not line[0].isspace():
-            key = line.partition(':')[0].strip()
-            if key in updates:
-                new_lines.append(f'{key}: {updates[key]}')
-                seen.add(key)
-                continue
-        new_lines.append(line)
-    for key, value in updates.items():
-        if key not in seen:
-            new_lines.append(f'{key}: {value}')
-    return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
 def _agent_role_from_rel(rel: str) -> str | None:
