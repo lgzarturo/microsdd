@@ -17,11 +17,13 @@ En `check --run`, un comando de `testing.commands` (o `mutation.command`) cuyo p
 
 **Lista blanca de runners.** Mientras la tarea no esté `terminado`, `check` (también sin `--run`, y por tanto `approve spec`) exige que cada comando de `testing.commands`, y `mutation.command` si `enabled=true`, empiece por uno de estos prefijos de argv (tokens exactos, sensibles a mayúsculas; el resto de argumentos es libre):
 
-`python -m unittest`, `python3 -m unittest`, `python -m pytest`, `python3 -m pytest`, `pytest`, `npm test`, `pnpm test`, `yarn test`, `bun test`, `go test`, `cargo test`, `mvn test`, `./mvnw test`, `gradle test`, `./gradlew test`, `mutmut run`.
+`python -m unittest`, `python3 -m unittest`, `python -m pytest`, `python3 -m pytest`, `pytest`, `npm test`, `pnpm test`, `yarn test`, `bun test`, `go test`, `cargo test`, `mvn test`, `./mvnw test`, `gradle test`, `./gradlew test`, `mutmut run`, más las entradas ampliadas multi-stack (`node --test`, `npx vitest`, `vitest`, `npx jest`, `jest`, `bunx vitest`, `pnpm vitest`, `./vendor/bin/phpunit`, `phpunit`, `./vendor/bin/pest`, `pest`, `bundle exec rspec`, `rspec`, `dotnet test`).
 
 - Si el primer elemento es exactamente `sys.executable` se trata como `python`. Cualquier otra ruta (`/usr/bin/python3`, `/tmp/x/python3`) se compara literalmente y queda fuera salvo que se amplíe.
 - Un comando fuera de la lista produce `Comando de pruebas fuera de la lista blanca: <comando>` (o `Comando de mutación ...`) y, con `--run`, no se ejecuta ningún comando.
 - Ampliación por proyecto en `.microharness/memory.json`: `"project": {"allowed_test_commands": [["make", "test"], ["uv", "run", "pytest"]]}`. Cada entrada es un prefijo: lista no vacía de strings no vacíos. Cada entrada inválida (o el valor completo si no es lista) se reporta como `project.allowed_test_commands inválido: <entrada>`, bloquea `check` de las tareas no terminadas y las entradas válidas siguen aplicando.
+- **Checks estáticos y de calidad (`spec.validation.checks`)**: lista opcional de `{kind, command, scope_mode, extensions}` (`kind` ∈ `{lint, format, typecheck, security, custom}`; `scope_mode` ∈ `{project, changed}`), validada contra `QUALITY_COMMANDS` (`ruff`, `mypy`, `pyright`, `eslint`, `prettier`, `tsc`, `npx biome|eslint|prettier|tsc`, `gofmt`, `go vet`, `golangci-lint`, `cargo fmt|clippy`, `ktlint`, `detekt`, `phpstan`, `php-cs-fixer`, `rubocop`) + `project.allowed_test_commands`. En `--run`, exige código de salida 0 sin exigir `min_tests` ni resumen de runner. `validation.diff_hygiene` (default `true`) inspecciona conflictos de merge, secretos de alta confianza y bytes NUL en código del alcance.
+- **Entorno determinista (`deterministic_env`)**: por defecto `true` en `config.json`; `check --run` fija `PYTHONHASHSEED=0`, `TZ=UTC` y `NO_COLOR=1` en el subproceso de pruebas y checks.
 - Las tareas `terminado` no se validan contra la lista ni la ampliación.
 - No se incluyen `py -3` ni `uv run`: `python`/`python3` ya se resuelven al intérprete elegido por el lanzador (que contempla `py -3` y `uv`), y `uv run` es un ejecutor genérico (`uv run sh -c ...`) que anularía la lista. Variantes Windows (`mvnw.cmd`, `gradlew.bat`) también requieren ampliación.
 - Límite: la lista acota el ejecutable, no lo que ejecuta. `npm|pnpm|yarn|bun test`, `./mvnw`, `./gradlew`, `pytest` (plugins, `conftest.py`), `python -m unittest` y cualquier runner ejecutan código o scripts del propio proyecto; quien pueda modificarlos cambia lo que se ejecuta.
@@ -31,16 +33,20 @@ En `check --run`, un comando de `testing.commands` (o `mutation.command`) cuyo p
 - unittest: pases = último `Ran N` menos `skipped` y `expected failures` del último `OK (...)`; sin línea `OK`, pases = 0. El mismo criterio lo usa `bench.evaluate_fixture`.
 - pytest: `N passed`.
 - bun: `N pass` al inicio de línea.
+- vitest / jest: `Tests  N passed` (soporta salidas de Vitest y Jest).
+- node --test: `# pass N` / `pass N`.
+- cargo test: `test result: ok. N passed`.
 - Maven: `Tests run: N` (se toma la última línea; en multimódulo refleja solo el último módulo).
+- Gradle / phpunit / pest / rspec / dotnet test: parsers dedicados en `.microharness/validation.py` (`TEST_COUNT_RES_EXTRA`).
 - Go: cada línea `ok <paquete>` cuenta como 1, así que se cuentan paquetes, no pruebas.
 
 Si un formato aparece varias veces se usa la última coincidencia; si coinciden varios formatos, el mayor. `mutation.command` se ejecuta pero no se cuenta, y las tareas `terminado` no se cuentan.
 
-Tras un `check --run` exitoso, el arnés escribe `tasks.<slug>.verification` (`fingerprint` = `code_fingerprint` del alcance, `at`, evento `verificación`). `review APROBADO` exige ese recibo con la huella actual; `RECHAZADO` no. `approve spec` pone `verification` en `null`.
+Tras un `check --run` exitoso, el arnés escribe `tasks.<slug>.verification` (`fingerprint` = `code_fingerprint` del alcance, `at`, `deterministic_env`, evento `verificación`). `review APROBADO` exige ese recibo con la huella actual; `RECHAZADO` no. `approve spec` pone `verification` en `null`. En `approve close`, si `code_fingerprint` sigue vigente dentro de `verification_ttl_s` (default `900` s) y `reverify_on_close` es `false` (default), se reutiliza la verificación sin re-ejecutar salvo que se pase `--force-run` o `deterministic_env` difiera.
 
-`check` (con alcance, tarea no `terminado`) también rechaza: encogimiento neto de `.microharness/sdd.py` o `.claude/hooks/pretool.py` mayor a 100 líneas (salvo nota `rewrite-core` que nombre el archivo), líneas añadidas de alcance sobre `rdd_max_lines` (una `decision` no lo anula), y mezcla de cambio de `__version__` con rutas fuera de release. Los cuatro `docs/` no pueden ser solo «Pendiente de inspección.»
+`check` (con alcance, tarea no `terminado`) también rechaza: dudas bloqueantes abiertas (`requirements.open_questions` con `blocking: true` sin `answer`) o marcadores `[DUDA]`/`[SUPUESTO SIN CONFIRMAR]`/`[POR CLARIFICAR]`/`[TBD]` en la spec, encogimiento neto de `.microharness/sdd.py`, `.microharness/policy.py` o `.claude/hooks/pretool.py` mayor a 100 líneas (salvo nota `rewrite-core` que nombre el archivo), líneas añadidas de alcance sobre `rdd_max_lines` (una `decision` no lo anula), higiene del diff y mezcla de cambio de `__version__` con rutas fuera de release. Los cuatro `docs/` no pueden ser solo «Pendiente de inspección.»
 
-`correct [mensaje]`, `corrections --since <rev>` y `doctor [--json]` son de solo lectura: clasifican un error hacia la capa más baja, miden la tasa de restauración en el historial o diagnostican la coherencia de configuración, perfiles/overrides de modelo, alineación runtime, contrato de skills, `docs/` e integridad de memoria.
+`correct [mensaje]`, `corrections --since <rev>`, `doctor [--json]`, `detect [--json]` y `guard` (salvo escritura de `rdd_runtime.json` en ediciones permitidas) son de solo lectura: clasifican un error hacia la capa más baja, miden la tasa de restauración, diagnostican coherencia integral (adaptadores, configuración, perfiles, alineación runtime, skills, `docs/`, memoria), detectan stack/estilo o evalúan reglas canónicas sin depender de Claude Code.
 
 ### Bloqueo si falta uv
 
@@ -98,12 +104,19 @@ spec/<slug>/                 # Cuatro archivos de contrato por tarea (+ testigo.
   testigo.md                 # Evidencia quirúrgica sellada al aprobar cierre (generado)
 .microharness/
   memory.json                # Estado operativo, decisiones, aprobaciones, recibos, sellos y hashes
-  config.json                # Opcional, humano: perfil, modelo/esfuerzo, overrides por rol y límites
-  sdd.py                     # Puertas estructurales, doctor, skills y ejecución de pruebas
-  paths.py                   # Normalización y matching de rutas compartido entre sdd.py y hook
+  config.json                # Opcional, humano: perfil, modelo/esfuerzo, overrides, adaptadores y límites
+  project-profile.json       # Perfil detectado por init --detect o detect --write-profile
+  sdd.py                     # Puertas estructurales, doctor, detect, lint, guard y ejecución de pruebas
+  paths.py                   # Normalización y matching de rutas compartido entre sdd.py y policy.py
+  runtime_meta.py            # Catálogo de perfiles, metadatos de adaptadores y variables de sesión de agente
+  validation.py              # Validación multi-stack (checks, parsers, diff_hygiene, fitness/aserciones)
+  project_detect.py          # Detección determinista de stacks, herramientas, estilo y lint init no invasivo
+  policy.py                  # Motor canónico agnóstico al agente (reglas de rol, ODD, RDD y shell)
   python.sh / .ps1 / .cmd    # Lanzadores Python >=3.10 multiplataforma
+  hooks/pre-commit,commit-msg # Opcionales (--adapter git-hooks): compuertas staged guard y commit-msg
   metrics.py / pricing.json / bench.py  # Opcionales (--with-metrics): telemetría, precios y bench
-.claude/hooks/pretool.py     # Límites fail-closed de Write/Edit/Bash según agente (abstiene allow)
+AGENTS.microsdd.md           # Opcional (--adapter agents-md): contrato agnóstico + registro en AGENTS.md
+.claude/hooks/pretool.py     # Adaptador fino Claude Code PreToolUse -> .microharness/policy.py (abstiene allow)
 pyproject.toml               # Paquete microsdd (solo para este repositorio; no se instala en el destino)
 src/microsdd/
   __init__.py
@@ -152,10 +165,10 @@ FASE 2 (loop autónomo bajo lease; modo estricto si agent_may_approve: false)
 
 **Importante:** ejecutar `approve` registra una *declaración* de aprobación. El script no autentica al usuario ni puede demostrar que la aprobación fue emitida por un humano. En esta versión la aprobación válida sigue siendo la respuesta expresa del programador. El líder no debe inventarla. Para políticas de seguridad fuertes se necesita control externo de identidad, reglas Git y CI.
 
-**Bloqueo de autoaprobación:** `approve` y `seal` los ejecuta solo el humano, en una terminal propia: no con `!` dentro de Claude Code ni en una terminal abierta desde ella, que hereda `CLAUDECODE`. `sdd.py` los rechaza con `ERROR:` y código 1 si la variable de entorno `CLAUDECODE` está definida (aunque esté vacía) o si stdin no es una terminal interactiva (TTY); los demás subcomandos no cambian. Además, el hook deniega a `lider`, `autor` e `implementador`:
+**Bloqueo de autoaprobación:** `approve`, `seal`, `allow-test-command` y `lint init --apply` los ejecuta solo el humano, en una terminal propia: no dentro de una sesión de agente ni en una terminal abierta desde ella. `sdd.py` e `installer.py` rechazan con `ERROR:` y código 1 si está definida cualquiera de las variables de entorno de sesión de agente (`CLAUDECODE`, `CODEX_CLI`, `CODEX_SANDBOX`, `GEMINI_CLI`, `CURSOR_AGENT`, `OPENCODE`, `WINDSURF_AGENT`, `MICROSDD_AGENT_SESSION`, aunque estén vacías) o si stdin no es una terminal interactiva (TTY); los demás subcomandos no cambian. Además, la política (`.microharness/policy.py`, aplicada por `.claude/hooks/pretool.py` y `sdd.py guard`) deniega a `lider`, `autor` e `implementador`:
 
-- `approve` y `seal` por cualquier vía, y todo comando de `Bash`/`PowerShell` que mencione `microharness`, `memory.json` o `sdd.py` (sin distinguir mayúsculas) fuera de estas formas permitidas: un lanzador admitido (`sh .microharness/python.sh`, `python`, `python3`, `py -3` o `uv run --no-project [--quiet] [--python V]`) seguido de `.microharness/sdd.py` y de `init`, `new`, `check`, `review`, `commit-check`, `note`, `release`, `correct`, `corrections`, `doctor`, `symbols`, `--version` o `--help`; `sh .microharness/python.sh --version`; `sh .microharness/python.sh -m unittest …`; y `git add|diff|status|log|show …` con argumentos simples, sin `--output` ni `--ext-diff`. En ningún caso se admiten `$`, comilla invertida, `\`, saltos de línea ni `;`, `|`, `&`, `>`, `<`, `(`, `)` fuera de comillas. Un `git commit -m` cuyo mensaje mencione esas cadenas también se deniega.
-- Toda edición (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) bajo `.microharness/`, salvo `.microharness/sdd.py` y `.microharness/python.sh` al implementador cuando la spec activa aprobada los incluye en `allowed_paths`.
+- `approve` y `seal` por cualquier vía (salvo `@note` / lease del líder cuando `agent_may_approve` es true), y todo comando de `Bash`/`PowerShell` que mencione `microharness`, `memory.json` o `sdd.py` (sin distinguir mayúsculas) fuera de estas formas permitidas: un lanzador admitido (`sh .microharness/python.sh`, `python`, `python3`, `py -3` o `uv run --no-project [--quiet] [--python V]`) seguido de `.microharness/sdd.py` y de `init`, `new`, `check`, `review`, `commit-check`, `note`, `release`, `correct`, `corrections`, `doctor`, `detect` (`--write-profile` solo para `lider`), `lint` (solo `--dry-run`; `--apply` denegado), `guard`, `symbols`, `--version` o `--help`; `sh .microharness/python.sh --version`; `sh .microharness/python.sh -m unittest …`; y `git add|diff|status|log|show …` con argumentos simples, sin `--output` ni `--ext-diff`. En ningún caso se admiten `$`, comilla invertida, `\`, saltos de línea ni `;`, `|`, `&`, `>`, `<`, `(`, `)` fuera de comillas. Un `git commit -m` cuyo mensaje mencione esas cadenas también se deniega.
+- Toda edición (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) bajo `.microharness/`, salvo las rutas de `HARNESS_EDITABLE` al implementador cuando la spec activa aprobada y el recibo RDD las incluyen (`sdd.py`, `paths.py`, `runtime_meta.py`, `validation.py`, `project_detect.py`, `policy.py`, `python.sh/.ps1/.cmd`, `bench.py`, `metrics.py`).
 
 Desde 1.1.2 la puerta TTY/`CLAUDECODE` vive dentro de `approve`/`seal` (no solo en `main`), los mutadores rechazan memoria ya corrupta frente a `HEAD`, el líder solo escribe `~/.claude/plans/*.md` en la raíz, y las cadenas Bash que mezclan lectura de settings/protegidos con otro comando se deniegan. Firmas criptográficas: ver [aprobacion-firmada-futuro.md](aprobacion-firmada-futuro.md).
 
@@ -210,7 +223,7 @@ sh .microharness/python.sh .microharness/sdd.py commit-check 'fix(auth): corrige
 
 El comando `seal` requiere que `testing.protected_tests` contenga rutas de tests ya existentes. No es obligatorio si la tarea no necesita congelar un baseline. Con TDD, redacta los tests, confirma RED, solicita revisión humana y *después* sella los tests antes de implementar. Rebaseline requiere una nueva decisión humana; el sellado reemplaza los hashes, rechaza reducir aserciones de pruebas Python ya selladas sin autorización y **no sustituye** protección del repositorio. Commitear el baseline antes de implementación aporta trazabilidad.
 
-**Recuento de aserciones.** Para cada ruta de `protected_tests` con sufijo `.py` (sin distinguir mayúsculas), `seal` guarda el recuento en `tasks.<slug>.sealed_assertions` (`{ruta: entero}`); los demás archivos se sellan solo por hash y `sealed_tests` sigue siendo `{ruta: sha256}`. Es un recorrido estático con `ast.walk` de todo el archivo, una vez por nodo, que suma cada `assert`, cada llamada `self.assert*(...)` o `self.fail(...)` y cada `pytest.raises(...)`. No cuentan comentarios ni cadenas, `self.mock.assert_called()`, `mock.assert_called()`, `cls.assertTrue(...)`, `self.assertTrue` sin llamar, `pytest.fail`, `pytest.warns`, `raises(...)` importado ni `pt.raises(...)` con alias. Un `.py` que no se puede analizar hace fallar `seal`, y un valor malformado en `sealed_assertions` también.
+**Recuento de aserciones.** Para cada ruta de `protected_tests` con sufijo `.py` (sin distinguir mayúsculas), `seal` guarda el recuento en `tasks.<slug>.sealed_assertions` (`{ruta: entero}`); para archivos de prueba JS/TS, Go, Rust, Kotlin, Java o PHP (`.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.cjs`, `.go`, `.rs`, `.kt`, `.kts`, `.java`, `.php`), `.microharness/validation.py` aporta un recuento heurístico equivalente; los demás archivos se sellan solo por hash y `sealed_tests` sigue siendo `{ruta: sha256}`. En Python es un recorrido estático con `ast.walk` de todo el archivo, una vez por nodo, que suma cada `assert`, cada llamada `self.assert*(...)` o `self.fail(...)` y cada `pytest.raises(...)`. No cuentan comentarios ni cadenas, `self.mock.assert_called()`, `mock.assert_called()`, `cls.assertTrue(...)`, `self.assertTrue` sin llamar, `pytest.fail`, `pytest.warns`, `raises(...)` importado ni `pt.raises(...)` con alias. Un `.py` que no se puede analizar hace fallar `seal`, y un valor malformado en `sealed_assertions` también.
 
 **Reducción autorizada.** Hay reducción si el recuento baja o si una ruta con recuento mayor que 0 sale de `protected_tests` (cuenta como `actual 0`). Sin autorización `seal` falla con `ERROR:`, también para el líder bajo lease y el humano en TTY con texto libre, y no modifica la memoria. La única vía es `note --fact … --evidence '<cita humana>' --for-task <slug> --for-phase seal-reduce` seguida de `seal … --evidence @note:<id>`; el evento `sellado_tests` registra `assertion_reductions` con `file`, `previous` y `current`. Con `agent_may_approve` activo, una nota `seal-reduce` no sirve sin reducción. Una nota `seal` no sirve con reducción. Con `agent_may_approve: false` la vía exige TTY; ahí, con reducción, la nota `seal-reduce` se consume, y sin reducción `@note:<id>` se acepta como texto libre y la nota no se consume.
 
@@ -245,7 +258,16 @@ El comando `new` genera un ejemplo completo y editable con estos campos relevant
   },
   "requirements": {
     "acceptance_ids": ["AC-01", "AC-02"],
-    "preconditions": ["Existe validador de sesiones"]
+    "preconditions": ["Existe validador de sesiones"],
+    "open_questions": [
+      {
+        "id": "Q-01",
+        "question": "TTL de expiración por defecto",
+        "blocking": true,
+        "answer": "900 segundos",
+        "resolved_by": "Programador"
+      }
+    ]
   },
   "testing": {
     "strategy": "tdd",
@@ -258,6 +280,12 @@ El comando `new` genera un ejemplo completo y editable con estos campos relevant
       "reason": "No hay lógica crítica compleja que justifique costo adicional"
     },
     "fitness": { "enabled": false, "max_params": 4, "max_complexity": 10, "max_lines": 250 }
+  },
+  "validation": {
+    "diff_hygiene": true,
+    "checks": [
+      { "kind": "lint", "command": ["ruff", "check"], "scope_mode": "changed" }
+    ]
   }
 }
 ```
@@ -336,12 +364,25 @@ Puerta opcional por tarea y apagada por defecto, con el mismo espíritu que la m
 
 **Límites conocidos:**
 
-- Solo cubre Python, mide estructura y no calidad semántica, y no es un control de seguridad.
+- La complejidad ciclomática y el máximo de parámetros cubren Python AST; `max_lines` también cubre archivos JS/TS, Go, Rust, Kotlin, Java y PHP. No evalúa calidad semántica y no es un control de seguridad.
 - La base es `HEAD`: un commit intermedio la mueve y, a partir de él, la violación confirmada ya no se detecta. Empieza con working tree limpio, igual que el control de alcance.
 - Renombrar o mover cuenta como nuevo: una función de complejidad 12 renombrada o un archivo movido fallan, y la salida es subir el límite.
 - Con nombres repetidos, la base es el mayor valor, así que una redefinición nueva puede pasar por debajo de él.
 - El matching de rutas de alcance y `test_patterns` está anclado a la raíz del repositorio y soporta `**` recursivo; por defecto `test_patterns` excluye `**/test_*.py`, `**/*_test.py`, `**/conftest.py` y `tests/**`, y puede ajustarse por tarea con `testing.fitness.test_patterns`.
 - `ast.parse` puede imprimir avisos `SyntaxWarning` en stderr; no se silencian. No ejecuta el código evaluado.
+
+### Detección del proyecto y linters (`detect` / `lint init`)
+
+`sdd.py detect [--json] [--write-profile]` y `sdd.py init --detect` inspeccionan de forma determinista los archivos del repositorio (`project_detect.py`), detectan stacks (`python`, `js-ts`, `go`, `rust`, `kotlin`), linters existentes y herramientas disponibles en `PATH`, e infieren estilo real (EOL, salto final, sangría global y por stack, percentil 95 de `line_length` ajustado a `80`/`88`/`100`/`120`, comillas y punto y coma en JS).
+
+- Con `init --detect`, las specs creadas luego con `sdd.py new` prellenan `testing.commands` y `validation.checks` disponibles a partir de `.microharness/project-profile.json`.
+- `sdd.py lint init --dry-run` previsualiza qué archivos crearía (`.editorconfig`, `ruff.toml`, `biome.json`, `.golangci.yml`, `rustfmt.toml`, `detekt.yml`), omitiendo todo stack que ya tenga configuración y sin instalar paquetes por su cuenta. `lint init --apply` (solo humano con TTY) escribe únicamente archivos nuevos sin sobrescribir existentes.
+
+### Adaptadores agnósticos (`policy.py` / `guard` / `agents-md` / `git-hooks`)
+
+- `.microharness/policy.py` encapsula las reglas canónicas de roles, ODD, RDD y shell (`evaluate_tool_call` y `evaluate_diff_guard`). `.claude/hooks/pretool.py` delega en ella en Claude Code.
+- `python .microharness/sdd.py guard` expone la política a cualquier agente o flujo CI/Git en dos modos: puntual (`--role <rol> --action <edit|write|shell|read> [--path … | --cmd …]`) y por diff (`--diff` / `--staged`, verificando recibo RDD, `sealed_tests`, `memory_integrity` e higiene del diff).
+- `microsdd install --adapter claude-code|agents-md|git-hooks|all` (default retrocompatible: `claude-code`) permite instalar soporte por proyecto mediante `AGENTS.microsdd.md` + `AGENTS.md` (sin requerir `uv` ni `.claude/`) y hooks `.microharness/hooks/pre-commit` + `commit-msg` gestionados de forma no destructiva sobre `core.hooksPath`.
 
 ### Mapa de símbolos (`symbols`, experimental)
 
