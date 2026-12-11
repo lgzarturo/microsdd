@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import contextlib
 import hashlib
 import importlib.util
@@ -27,75 +28,147 @@ TASK_FILES = ('spec.json', 'requerimientos.md', 'plan.md', 'tareas.md')
 STATES = ('pendiente', 'proceso', 'terminado')
 SLUG_RE = re.compile(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$')
 COMMIT_RE = re.compile(r'^(feat|fix|docs|test|refactor|perf|chore)(\([a-z0-9][a-z0-9-]*\))?(!)?: [^\n]{1,72}$')
-__version__ = '1.8.0'
+__version__ = '1.9.0'
 SUBJECT_RE = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?: ')
 FINAL_TAG_RE = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 RELEASE_VERSION_RE = re.compile(r'^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$')
 LOCK_TIMEOUT = 10.0
-DEFAULT_MODEL = 'claude-opus-5-5'  # perfil default probado; catálogo activo abajo
-DEFAULT_EFFORT = 'medium'
-DEFAULT_PROFILE_ID = 'opus-5-5-medium'
 DEFAULT_ODD_MAX_RETRIES = 3
 DEFAULT_ODD_REWRITE_PERCENT = 80
 DEFAULT_RDD_MAX_FILES = 20
 DEFAULT_RDD_MAX_LINES = 500
-EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-PROFILE_STATUSES = ('probado', 'experimental')
-# Solo opus-5-5-medium está verificado en la práctica (eval-esfuerzo.md no ejecutado).
-# Catálogo alineado con los modelos activos de Claude (noviembre 2026):
-# Fable 5.2 (default high), Opus 5.5 (default medium), Sonnet 5.5 (default high), Haiku 5.5 (default medium).
-BUILTIN_PROFILES = {
-    DEFAULT_PROFILE_ID: {
-        'status': 'probado',
-        'model': DEFAULT_MODEL,
-        'effort': DEFAULT_EFFORT,
-    },
-    'opus-5-5-high': {
-        'status': 'experimental',
-        'model': 'claude-opus-5-5',
-        'effort': 'high',
-    },
-    'fable-5-2-high': {
-        'status': 'experimental',
-        'model': 'claude-fable-5-2',
-        'effort': 'high',
-    },
-    'sonnet-5-5-high': {
-        'status': 'experimental',
-        'model': 'claude-sonnet-5-5',
-        'effort': 'high',
-    },
-    'sonnet-5-5-medium': {
-        'status': 'experimental',
-        'model': 'claude-sonnet-5-5',
-        'effort': 'medium',
-    },
-    'haiku-5-5-medium': {
-        'status': 'experimental',
-        'model': 'claude-haiku-5-5',
-        'effort': 'medium',
-    },
-    'hybrid-opus-sonnet': {
-        'status': 'experimental',
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
-            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+DEFAULT_REVERIFY_ON_CLOSE = False
+DEFAULT_VERIFICATION_TTL_S = 900
+DEFAULT_DETERMINISTIC_ENV = True
+DETERMINISTIC_ENV_VARS = {'PYTHONHASHSEED': '0', 'TZ': 'UTC', 'NO_COLOR': '1'}
+UNRESOLVED_SPEC_MARKERS = ('[DUDA]', '[SUPUESTO SIN CONFIRMAR]', '[POR CLARIFICAR]', '[TBD]')
+OPEN_QUESTION_KEYS = frozenset({'id', 'question', 'blocking', 'answer', 'resolved_by'})
+
+
+def _inline_runtime_meta_fallback():
+    """Fallback si sdd.py se ejecuta aislado sin runtime_meta.py hermano."""
+    frontmatter_re = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+    profiles = {
+        'opus-5-5-medium': {'status': 'probado', 'model': 'claude-opus-5-5', 'effort': 'medium'},
+        'opus-5-5-high': {'status': 'experimental', 'model': 'claude-opus-5-5', 'effort': 'high'},
+        'fable-5-2-high': {'status': 'experimental', 'model': 'claude-fable-5-2', 'effort': 'high'},
+        'sonnet-5-5-high': {'status': 'experimental', 'model': 'claude-sonnet-5-5', 'effort': 'high'},
+        'sonnet-5-5-medium': {'status': 'experimental', 'model': 'claude-sonnet-5-5', 'effort': 'medium'},
+        'haiku-5-5-medium': {'status': 'experimental', 'model': 'claude-haiku-5-5', 'effort': 'medium'},
+        'hybrid-opus-sonnet': {
+            'status': 'experimental', 'model': 'claude-opus-5-5', 'effort': 'medium',
+            'agents': {
+                'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
+                'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
+            },
         },
-    },
-    'hybrid-fable-opus': {
-        'status': 'experimental',
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
-            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+        'hybrid-fable-opus': {
+            'status': 'experimental', 'model': 'claude-opus-5-5', 'effort': 'medium',
+            'agents': {
+                'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+                'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
+            },
         },
-    },
-}
-AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
-FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+    }
+
+    def clone_profile(prof: dict) -> dict:
+        cloned = {k: v for k, v in prof.items() if k != 'agents'}
+        if 'agents' in prof:
+            cloned['agents'] = {role: dict(ov) for role, ov in prof['agents'].items()}
+        return cloned
+
+    def parse_fm(text: str) -> dict[str, str]:
+        m = frontmatter_re.match(text)
+        if not m:
+            return {}
+        out: dict[str, str] = {}
+        for line in m.group(1).splitlines():
+            if not line.strip() or line[0].isspace() or line.lstrip().startswith('#') or ':' not in line:
+                continue
+            k, _, v = line.partition(':')
+            out[k.strip()] = v.strip()
+        return out
+
+    def unquote(val: str) -> str:
+        return val[1:-1] if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"') else val
+
+    def apply_fm(text: str, updates: dict[str, str]) -> str:
+        m = frontmatter_re.match(text)
+        body, lines = (text[m.end():], m.group(1).splitlines()) if m else (text, [])
+        seen, new_lines = set(), []
+        for line in lines:
+            if ':' in line and not line[0].isspace():
+                k = line.partition(':')[0].strip()
+                if k in updates:
+                    new_lines.append(f'{k}: {updates[k]}')
+                    seen.add(k)
+                    continue
+            new_lines.append(line)
+        for k, v in updates.items():
+            if k not in seen:
+                new_lines.append(f'{k}: {v}')
+        return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
+
+    def detect_agent(env=None):
+        target_env = os.environ if env is None else env
+        for var in ('CLAUDECODE', 'CODEX_CLI', 'CODEX_SANDBOX', 'GEMINI_CLI',
+                    'CURSOR_AGENT', 'OPENCODE', 'WINDSURF_AGENT', 'MICROSDD_AGENT_SESSION'):
+            if var in target_env:
+                return var
+        return None
+
+    return type('runtime_meta_fallback', (), {
+        'AGENT_NAMES': ('lider', 'autor', 'implementador', 'revisor'),
+        'ADAPTER_NAMES': ('claude-code', 'agents-md', 'git-hooks'),
+        'DEFAULT_ADAPTER': 'claude-code',
+        'AGENT_ENV_VARS': (
+            'CLAUDECODE', 'CODEX_CLI', 'CODEX_SANDBOX', 'GEMINI_CLI',
+            'CURSOR_AGENT', 'OPENCODE', 'WINDSURF_AGENT', 'MICROSDD_AGENT_SESSION',
+        ),
+        'DEFAULT_MODEL': 'claude-opus-5-5',
+        'DEFAULT_EFFORT': 'medium',
+        'DEFAULT_PROFILE_ID': 'opus-5-5-medium',
+        'EFFORTS': ('low', 'medium', 'high', 'xhigh', 'max'),
+        'PROFILE_STATUSES': ('probado', 'experimental'),
+        'BUILTIN_PROFILES': profiles,
+        'FRONTMATTER_RE': frontmatter_re,
+        'clone_profile': staticmethod(clone_profile),
+        'parse_frontmatter': staticmethod(parse_fm),
+        'unquote_yaml_scalar': staticmethod(unquote),
+        'apply_frontmatter_fields': staticmethod(apply_fm),
+        'detect_agent_env': staticmethod(detect_agent),
+    })()
+
+
+def _load_runtime_meta_mod():
+    path = Path(__file__).resolve().parent / 'runtime_meta.py'
+    if not path.is_file():
+        return _inline_runtime_meta_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_runtime_meta', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_rmeta = _load_runtime_meta_mod()
+DEFAULT_MODEL = _rmeta.DEFAULT_MODEL
+DEFAULT_EFFORT = _rmeta.DEFAULT_EFFORT
+DEFAULT_PROFILE_ID = _rmeta.DEFAULT_PROFILE_ID
+EFFORTS = _rmeta.EFFORTS
+PROFILE_STATUSES = _rmeta.PROFILE_STATUSES
+BUILTIN_PROFILES = _rmeta.BUILTIN_PROFILES
+AGENT_NAMES = _rmeta.AGENT_NAMES
+ADAPTER_NAMES = getattr(_rmeta, 'ADAPTER_NAMES', ('claude-code', 'agents-md', 'git-hooks'))
+DEFAULT_ADAPTER = getattr(_rmeta, 'DEFAULT_ADAPTER', 'claude-code')
+AGENT_ENV_VARS = getattr(_rmeta, 'AGENT_ENV_VARS', ('CLAUDECODE',))
+detect_agent_env = _rmeta.detect_agent_env
+FRONTMATTER_RE = _rmeta.FRONTMATTER_RE
+_clone_profile = _rmeta.clone_profile
+parse_frontmatter = _rmeta.parse_frontmatter
+_unquote_yaml_scalar = _rmeta.unquote_yaml_scalar
+apply_frontmatter_fields = _rmeta.apply_frontmatter_fields
 SKILL_FRONTMATTER_KEYS = frozenset({
     'name', 'description', 'argument-hint', 'disable-model-invocation',
     'user-invocable', 'allowed-tools', 'model', 'effort', 'context', 'agent', 'hooks',
@@ -109,7 +182,7 @@ NOTE_IN_CMD_RE = re.compile(r'@note:[a-zA-Z0-9_-]+')
 NOTE_PHASES = ('spec', 'close', 'seal', 'seal-reduce', 'allow-test', 'odd-retry', 'rewrite-core')
 _LOCK_DEPTH = 0
 CORE_SHRINK_MAX_NET = 100
-CORE_PATHS = ('.microharness/sdd.py', '.claude/hooks/pretool.py')
+CORE_PATHS = ('.microharness/sdd.py', '.microharness/policy.py', '.claude/hooks/pretool.py')
 RELEASE_PATH_EXACT = frozenset({
     'CHANGELOG.md', 'pyproject.toml', 'assets/proceso-versionado.md', '.microharness/sdd.py',
 })
@@ -150,14 +223,95 @@ CORRECTION_ROUTES = (
     ('placeholder', 'estatico', 'docs_placeholder_errors', 'rellenar docs/ con tabla regla|capa|función'),
     ('Pendiente de inspección', 'estatico', 'docs_placeholder_errors',
      'rellenar docs/ con tabla regla|capa|función'),
+    ('Duda bloqueante', 'humano', 'open_questions_errors',
+     'clarificar con el humano y registrar answer en spec.json + note --decision'),
+    ('dudas o supuestos sin resolver', 'estatico', 'open_questions_errors',
+     'clarificar con el humano y eliminar marcadores de duda'),
+    ('Higiene diff', 'estatico', 'diff_hygiene_errors',
+     'resolver conflictos/secretos/binarios antes de check'),
+    ('Comando de validación fuera de la lista blanca', 'estatico', 'validation_config_errors',
+     'allow-test-command o usar prefijo admitido'),
 )
+
+
+def _inline_validation_fallback():
+    """Fallback mínimo si sdd.py se ejecuta aislado sin validation.py hermano."""
+    return type('validation_fallback', (), {
+        'QUALITY_COMMANDS': (),
+        'EXTRA_TEST_COMMANDS': (),
+        'FITNESS_GENERIC_EXTS': (),
+        'parse_extra_test_counts': staticmethod(lambda _out: []),
+        'validation_config_errors': staticmethod(lambda _s, _a, _fn: []),
+        'diff_hygiene_errors': staticmethod(lambda _r, _c, _p, _fn: []),
+        'measure_generic_lines': staticmethod(lambda _d: 0),
+        'count_assertions_non_python': staticmethod(lambda _t, _r: None),
+    })()
+
+
+def _load_validation_mod():
+    path = Path(__file__).resolve().parent / 'validation.py'
+    if not path.is_file():
+        return _inline_validation_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_validation', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_val = _load_validation_mod()
+
+
+def _inline_detect_fallback():
+    """Fallback mínimo si sdd.py se ejecuta aislado sin project_detect.py hermano."""
+    empty = {
+        'schema_version': 1, 'stacks': [], 'has_typescript': False,
+        'existing_configs': {}, 'available_tools': {}, 'style': {},
+        'suggested_testing_commands': [], 'suggested_validation_checks': [],
+    }
+    return type('detect_fallback', (), {
+        'detect_project': staticmethod(lambda _r: dict(empty)),
+        'plan_lint_init': staticmethod(lambda _r, _p, stacks_filter=None: {
+            'entries': [], 'install_hints': [], 'suggested_validation_checks': [],
+        }),
+        'apply_lint_init': staticmethod(lambda _r, _pl: []),
+    })()
+
+
+def _load_detect_mod():
+    path = Path(__file__).resolve().parent / 'project_detect.py'
+    if not path.is_file():
+        return _inline_detect_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_detect', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_detect = _load_detect_mod()
+
+
+def _load_policy_mod():
+    path = Path(__file__).resolve().parent / 'policy.py'
+    if not path.is_file():
+        raise RuntimeError(f'No se pudo cargar {path}')
+    spec = importlib.util.spec_from_file_location('_microsdd_policy', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 # Lista blanca de prefijos de argv para testing.commands y mutation.command (comparación exacta de tokens).
 TEST_COMMANDS = (
     ('python', '-m', 'unittest'), ('python3', '-m', 'unittest'), ('python', '-m', 'pytest'),
     ('python3', '-m', 'pytest'), ('pytest',), ('npm', 'test'), ('pnpm', 'test'), ('yarn', 'test'),
     ('bun', 'test'), ('go', 'test'), ('cargo', 'test'), ('mvn', 'test'), ('./mvnw', 'test'),
     ('gradle', 'test'), ('./gradlew', 'test'), ('mutmut', 'run'),
-)
+) + tuple(_val.EXTRA_TEST_COMMANDS)
 # Campos vigilados de cada tarea abierta en HEAD y tipos de evento nuevo que justifican su cambio.
 INTEGRITY_FIELDS = (
     (('approvals', 'spec'), ('aprobación_spec',)),
@@ -173,7 +327,10 @@ INTEGRITY_FIELDS = (
     (('receipt',), ('aprobación_spec',)),
 )
 FITNESS_DEFAULTS = {'max_params': 4, 'max_complexity': 10, 'max_lines': 250}
-FITNESS_TEST_PATTERNS = ('**/test_*.py', '**/*_test.py', '**/conftest.py', 'tests/**')
+FITNESS_TEST_PATTERNS = (
+    '**/test_*.py', '**/*_test.py', '**/conftest.py', 'tests/**',
+    '**/*.test.*', '**/*.spec.*', '**/*_test.go', '**/*Test.kt', '**/*Test.java', '**/*Test.php',
+)
 FITNESS_MEASURE_LIMITS = {'líneas': 'max_lines', 'parámetros': 'max_params', 'complejidad': 'max_complexity'}
 # Nodos que suman 1 a la complejidad; por nombre porque ast.match_case no existe antes de Python 3.10.
 FITNESS_BRANCH_NODES = ('If', 'IfExp', 'For', 'AsyncFor', 'While', 'ExceptHandler', 'match_case')
@@ -345,13 +502,6 @@ def _validate_agent_overrides(raw: object, tag: str) -> dict[str, dict[str, str]
     return normalized
 
 
-def _clone_profile(prof: dict) -> dict:
-    cloned = {k: v for k, v in prof.items() if k != 'agents'}
-    if 'agents' in prof:
-        cloned['agents'] = {role: dict(ov) for role, ov in prof['agents'].items()}
-    return cloned
-
-
 def _validate_profile_entry(name: str, prof: object) -> dict:
     tag = f'.microharness/config.json: profiles.{name}'
     if not isinstance(prof, dict):
@@ -372,52 +522,6 @@ def _validate_profile_entry(name: str, prof: object) -> dict:
     if 'agents' in prof:
         entry['agents'] = _validate_agent_overrides(prof['agents'], f'{tag}.agents')
     return entry
-
-
-def parse_frontmatter(text: str) -> dict[str, str]:
-    match = FRONTMATTER_RE.match(text)
-    if not match:
-        return {}
-    fields: dict[str, str] = {}
-    for line in match.group(1).splitlines():
-        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
-            continue
-        if ':' not in line:
-            continue
-        key, _, value = line.partition(':')
-        fields[key.strip()] = value.strip()
-    return fields
-
-
-def _unquote_yaml_scalar(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
-    return value
-
-
-def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
-    """Actualiza o inserta claves de frontmatter YAML mínimo (una línea por clave)."""
-    match = FRONTMATTER_RE.match(text)
-    if match:
-        body = text[match.end():]
-        lines = match.group(1).splitlines()
-    else:
-        body = text
-        lines = []
-    seen: set[str] = set()
-    new_lines: list[str] = []
-    for line in lines:
-        if ':' in line and not line[0].isspace():
-            key = line.partition(':')[0].strip()
-            if key in updates:
-                new_lines.append(f'{key}: {updates[key]}')
-                seen.add(key)
-                continue
-        new_lines.append(line)
-    for key, value in updates.items():
-        if key not in seen:
-            new_lines.append(f'{key}: {value}')
-    return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
 def _effective_agent_runtime(base_model: str, base_effort: str,
@@ -466,6 +570,9 @@ def config() -> dict:
         'odd_rewrite_percent': DEFAULT_ODD_REWRITE_PERCENT,
         'rdd_max_files': DEFAULT_RDD_MAX_FILES,
         'rdd_max_lines': DEFAULT_RDD_MAX_LINES,
+        'reverify_on_close': DEFAULT_REVERIFY_ON_CLOSE,
+        'verification_ttl_s': DEFAULT_VERIFICATION_TTL_S,
+        'deterministic_env': DEFAULT_DETERMINISTIC_ENV,
     }
     data: dict = {}
     top_agents: dict[str, dict[str, str]] = {}
@@ -477,9 +584,9 @@ def config() -> dict:
         if not isinstance(data, dict):
             raise ValueError('.microharness/config.json: debe ser un objeto JSON')
         allowed = {
-            'model', 'effort', 'profile', 'profiles', 'agents', 'agent_may_approve',
+            'model', 'effort', 'profile', 'profiles', 'agents', 'adapters', 'agent_may_approve',
             'odd_max_retries', 'odd_rewrite_percent', 'rdd_max_files', 'rdd_max_lines',
-            'metrics',
+            'reverify_on_close', 'verification_ttl_s', 'deterministic_env', 'metrics',
         }
         unknown = sorted(set(data) - allowed)
         if unknown:
@@ -492,8 +599,26 @@ def config() -> dict:
             raise ValueError('.microharness/config.json: profile debe ser una cadena no vacía')
         if 'agents' in data:
             top_agents = _validate_agent_overrides(data['agents'], '.microharness/config.json: agents')
+        if 'adapters' in data:
+            raw_adapters = data['adapters']
+            if not isinstance(raw_adapters, list) or not raw_adapters:
+                raise ValueError('.microharness/config.json: adapters debe ser una lista no vacía')
+            seen_adapters: set[str] = set()
+            for item in raw_adapters:
+                if not isinstance(item, str) or item not in ADAPTER_NAMES:
+                    raise ValueError(
+                        f'.microharness/config.json: adaptador inválido {item!r} '
+                        f'(admitidos: {", ".join(ADAPTER_NAMES)})')
+                if item in seen_adapters:
+                    raise ValueError(f'.microharness/config.json: adaptador duplicado: {item}')
+                seen_adapters.add(item)
+            cfg['adapters'] = list(raw_adapters)
         if 'agent_may_approve' in data and not isinstance(data['agent_may_approve'], bool):
             raise ValueError('.microharness/config.json: agent_may_approve debe ser un booleano')
+        if 'reverify_on_close' in data and not isinstance(data['reverify_on_close'], bool):
+            raise ValueError('.microharness/config.json: reverify_on_close debe ser un booleano')
+        if 'deterministic_env' in data and not isinstance(data['deterministic_env'], bool):
+            raise ValueError('.microharness/config.json: deterministic_env debe ser un booleano')
         if 'metrics' in data:
             if not isinstance(data['metrics'], dict):
                 raise ValueError('.microharness/config.json: metrics debe ser un objeto')
@@ -510,6 +635,7 @@ def config() -> dict:
         _positive_int(data, 'odd_rewrite_percent', 50, 100)
         _positive_int(data, 'rdd_max_files', 1, 200)
         _positive_int(data, 'rdd_max_lines', 1, 10000)
+        _positive_int(data, 'verification_ttl_s', 0, 86400)
         if 'profiles' in data:
             if not isinstance(data['profiles'], dict) or not data['profiles']:
                 raise ValueError('.microharness/config.json: profiles debe ser un objeto no vacío')
@@ -520,7 +646,8 @@ def config() -> dict:
                 merged[name.strip()] = _validate_profile_entry(name.strip(), prof)
             cfg['profiles'] = merged
         for key in ('agent_may_approve', 'odd_max_retries', 'odd_rewrite_percent',
-                    'rdd_max_files', 'rdd_max_lines', 'metrics'):
+                    'rdd_max_files', 'rdd_max_lines', 'reverify_on_close', 'verification_ttl_s',
+                    'deterministic_env', 'metrics'):
             if key in data:
                 cfg[key] = data[key]
     profiles = cfg['profiles']
@@ -759,10 +886,29 @@ def normalize_project(memory: dict) -> dict:
     return memory
 
 
+def _format_detected_docs_section(profile: dict) -> str:
+    stacks = ', '.join(profile.get('stacks') or []) or 'ninguno detectado'
+    style = profile.get('style') or {}
+    existing = [
+        f'{k}: {", ".join(v)}'
+        for k, v in sorted((profile.get('existing_configs') or {}).items()) if v
+    ]
+    existing_line = '; '.join(existing) if existing else 'ninguna'
+    return (
+        '\n## Stack detectado\n\n'
+        f'- **Stacks:** {stacks}\n'
+        f'- **Configuraciones previas:** {existing_line}\n'
+        f'- **Estilo inferido:** EOL `{style.get("eol", "lf")}`, '
+        f'indentación `{style.get("indent_style", "space")}` ({style.get("indent_size", 4)}), '
+        f'línea máx. `{style.get("line_length", 100)}`\n'
+    )
+
+
 @memory_lock()
-def ensure_init() -> None:
+def ensure_init(detect: bool = False) -> None:
     (ROOT / 'docs').mkdir(exist_ok=True)
     (ROOT / 'spec').mkdir(exist_ok=True)
+    created_docs: set[str] = set()
     for doc in DOCS:
         p = ROOT / 'docs' / doc
         old = LEGACY_DOCS.get(doc)
@@ -776,6 +922,7 @@ def ensure_init() -> None:
         elif not p.exists():
             title = doc.removesuffix('.md')
             p.write_text(DOCS_TABLE_TEMPLATE.format(title=title), encoding='utf-8')
+            created_docs.add(doc)
     if not MEMORY.exists():
         dump(MEMORY, json.loads(json.dumps(EMPTY_MEMORY)))
     else:
@@ -786,7 +933,44 @@ def ensure_init() -> None:
         if before != after:
             dump(MEMORY, memory)
     clear_rdd_runtime()
+    if detect:
+        profile = _detect.detect_project(ROOT)
+        dump(MEMORY.parent / 'project-profile.json', profile)
+        section = _format_detected_docs_section(profile)
+        for doc in ('AGENT.md', 'convenciones.md'):
+            if doc in created_docs:
+                doc_path = ROOT / 'docs' / doc
+                doc_path.write_text(doc_path.read_text(encoding='utf-8') + section, encoding='utf-8')
     print('Contexto inicializado, sin sobrescribir documentación existente.')
+
+
+def _profile_defaults_for_new(memory: dict) -> tuple[list[list[str]], dict | None]:
+    profile_path = MEMORY.parent / 'project-profile.json'
+    if not profile_path.is_file():
+        return [], None
+    try:
+        prof = load(profile_path)
+    except (OSError, ValueError):
+        return [], None
+    if not isinstance(prof, dict):
+        return [], None
+    allowed_tests, _ = allowed_test_commands(memory)
+    allowed_quality = list(_val.QUALITY_COMMANDS) + allowed_tests[len(TEST_COMMANDS):]
+    testing_cmds = [
+        cmd for cmd in prof.get('suggested_testing_commands', [])
+        if isinstance(cmd, list) and command_allowed(cmd, allowed_tests)
+    ]
+    checks = []
+    for chk in prof.get('suggested_validation_checks', []):
+        if not isinstance(chk, dict) or not chk.get('available'):
+            continue
+        cmd = chk.get('command')
+        if not command_allowed(cmd, allowed_quality):
+            continue
+        entry = {k: chk[k] for k in ('kind', 'command', 'scope_mode', 'extensions') if k in chk}
+        checks.append(entry)
+    validation = {'checks': checks, 'diff_hygiene': True} if checks else None
+    return testing_cmds, validation
 
 
 @memory_lock()
@@ -797,6 +981,8 @@ def new(slug: str) -> None:
     if path.exists():
         raise ValueError('Ya existe una especificación con ese nombre.')
     path.mkdir(parents=True)
+    memory = normalize_project(load(MEMORY))
+    suggested_tests, suggested_validation = _profile_defaults_for_new(memory)
     spec = {
         'schema_version': 1,
         'id': slug,
@@ -808,26 +994,33 @@ def new(slug: str) -> None:
         'max_iterations': 3,
         'method': {'primary': 'SDD', 'optional': [], 'notes': ''},
         'scope': {'allowed_paths': [], 'excluded': []},
-        'requirements': {'acceptance_ids': ['AC-01'], 'preconditions': []},
+        'requirements': {'acceptance_ids': ['AC-01'], 'preconditions': [], 'open_questions': []},
         'testing': {
             'strategy': 'tdd',
-            'commands': [],
+            'commands': suggested_tests,
             'protected_tests': [],
             'mutation': {'enabled': False, 'command': [], 'reason': 'Activar solo si hay lógica crítica y herramienta existente.'},
             'fitness': {'enabled': False, **FITNESS_DEFAULTS},
-        }
+        },
+        **({'validation': suggested_validation} if suggested_validation is not None else {}),
     }
     dump(path / 'spec.json', spec)
     (path / 'requerimientos.md').write_text(
         '# QUÉ: requisitos\n\n## Objetivo\n[PENDIENTE]\n\n## Precondiciones\n[PENDIENTE]\n\n'
         '## Requisitos EARS\n- REQ-01: WHEN [evento], THE [sistema] SHALL [conducta observable].\n\n'
         '## Criterios de aceptación\n- AC-01: [entrada, acción y salida esperada verificables].\n\n'
-        '## Fuera de alcance\n[PENDIENTE]\n', encoding='utf-8')
-    (path / 'plan.md').write_text('# CÓMO: diseño mínimo\n\n## Situación comprobada\n[PENDIENTE]\n\n'
-                                  '## Decisión y justificación\n[PENDIENTE]\n\n## Invariantes y riesgos\n[PENDIENTE]\n', encoding='utf-8')
+        '## Fuera de alcance\n[PENDIENTE]\n\n'
+        '## Dudas abiertas y supuestos\n'
+        '- Ninguna (registra cualquier ambigüedad bloqueante en spec.json: requirements.open_questions antes de aprobar).\n',
+        encoding='utf-8')
+    (path / 'plan.md').write_text(
+        '# CÓMO: diseño mínimo\n\n## Situación comprobada\n[PENDIENTE]\n\n'
+        '## Decisión y justificación\n[PENDIENTE]\n\n## Invariantes y riesgos\n[PENDIENTE]\n\n'
+        '## Contratos e invariantes deterministas\n'
+        '- Firmas/entradas/salidas observables, bordes y criterios de reproducibilidad.\n',
+        encoding='utf-8')
     (path / 'tareas.md').write_text('# PASOS: trabajo verificable\n\n- [ ] T01 (AC-01): [prueba o cambio mínimo concreto].\n'
                                    '- [ ] T02 (AC-01): [ejecutar verificación y comprobar resultado].\n', encoding='utf-8')
-    memory = normalize_project(load(MEMORY))
     memory['tasks'][slug] = {
         'approvals': {'spec': None, 'close': None},
         'witness': None,
@@ -930,7 +1123,181 @@ normalized_rel = _paths.normalized_rel
 path_allowed = _paths.path_allowed
 
 
+_ACTIVE_GIT_SNAPSHOT = None
+
+
+class _GitSnapshot:
+    """Caché scoped por invocación para evitar subprocesos git redundantes."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._git_ok_val: bool | None = None
+        self._has_head_val: bool | None = None
+        self._diff_files_val: list[str] | None = None
+        self._tracked_files_val: list[str] | None = None
+        self._numstat_val: dict[str, tuple[int, int]] | None = None
+        self._head_blobs: dict[str, bytes | None] = {}
+        self._head_memory_cache: dict[str, str | Exception] = {}
+
+    def git_ok(self) -> bool:
+        if self._git_ok_val is None:
+            if (self.root / '.git').exists():
+                self._git_ok_val = True
+            else:
+                self._git_ok_val = subprocess.run(
+                    ['git', 'rev-parse', '--is-inside-work-tree'],
+                    cwd=self.root, capture_output=True, text=True).returncode == 0
+        return self._git_ok_val
+
+    def has_head(self) -> bool:
+        if self._has_head_val is None:
+            if not self.git_ok():
+                self._has_head_val = False
+            else:
+                self._has_head_val = subprocess.run(
+                    ['git', 'rev-parse', '--verify', 'HEAD'],
+                    cwd=self.root, capture_output=True, text=True).returncode == 0
+        return self._has_head_val
+
+    def diff_files(self) -> list[str]:
+        if self._diff_files_val is None:
+            if not self.git_ok():
+                self._diff_files_val = []
+            else:
+                files: set[str] = set()
+                if self.has_head():
+                    files.update(n for n in _run_git(['git', 'diff', '--name-only', '-z', 'HEAD']).split('\0') if n)
+                files.update(n for n in _run_git(
+                    ['git', 'ls-files', '-z', '--others', '--exclude-standard']).split('\0') if n)
+                self._diff_files_val = sorted(files)
+        return list(self._diff_files_val)
+
+    def tracked_files(self) -> list[str]:
+        if self._tracked_files_val is None:
+            if not self.git_ok():
+                self._tracked_files_val = []
+            else:
+                self._tracked_files_val = sorted(n for n in _run_git(['git', 'ls-files', '-z']).split('\0') if n)
+        return list(self._tracked_files_val)
+
+    def numstat(self) -> dict[str, tuple[int, int]]:
+        if self._numstat_val is None:
+            stats: dict[str, tuple[int, int]] = {}
+            if self.git_ok() and self.has_head():
+                r = subprocess.run(
+                    ['git', 'diff', '--no-renames', '--numstat', '-z', 'HEAD'],
+                    cwd=self.root, capture_output=True, check=False)
+                if r.returncode == 0 and r.stdout:
+                    for raw in r.stdout.split(b'\0'):
+                        if not raw:
+                            continue
+                        parts = raw.decode('utf-8', errors='replace').split('\t', 2)
+                        if len(parts) < 3:
+                            continue
+                        added_s, deleted_s, rel_path = parts
+                        if added_s == '-' or deleted_s == '-':
+                            stats[rel_path] = (0, 0)
+                        else:
+                            stats[rel_path] = (int(added_s), int(deleted_s))
+            self._numstat_val = stats
+        return self._numstat_val
+
+    def _fallback_head_blob(self, relative: str) -> bytes | None:
+        show = subprocess.run(
+            ['git', 'show', f'HEAD:{relative}'], cwd=self.root,
+            capture_output=True, check=False)
+        return show.stdout if show.returncode == 0 else None
+
+    def preload_head_blobs(self, relatives: list[str]) -> None:
+        missing = [r for r in dict.fromkeys(relatives) if r not in self._head_blobs]
+        if not missing:
+            return
+        if not self.git_ok() or not self.has_head():
+            for rel in missing:
+                self._head_blobs[rel] = None
+            return
+        payload = ''.join(f'HEAD:{rel}\n' for rel in missing).encode('utf-8')
+        proc = subprocess.run(
+            ['git', 'cat-file', '--batch'], input=payload,
+            cwd=self.root, capture_output=True, check=False)
+        if proc.returncode != 0:
+            for rel in missing:
+                self._head_blobs[rel] = self._fallback_head_blob(rel)
+            return
+        out = proc.stdout
+        pos = 0
+        total = len(out)
+        parsed: dict[str, bytes | None] = {}
+        try:
+            for rel in missing:
+                nl = out.find(b'\n', pos)
+                if nl < 0:
+                    raise ValueError('batch truncated')
+                header = out[pos:nl]
+                pos = nl + 1
+                if header.endswith(b' missing') or header.endswith(b' ambiguous'):
+                    parsed[rel] = None
+                    continue
+                parts = header.rsplit(b' ', 2)
+                if len(parts) != 3:
+                    raise ValueError('unexpected batch header')
+                _oid, obj_type, size_b = parts
+                size = int(size_b)
+                if pos + size + 1 > total:
+                    raise ValueError('batch payload truncated')
+                content = out[pos:pos + size]
+                pos += size + 1
+                parsed[rel] = content if obj_type == b'blob' else None
+        except (ValueError, IndexError):
+            for rel in missing:
+                self._head_blobs[rel] = self._fallback_head_blob(rel)
+            return
+        self._head_blobs.update(parsed)
+
+    def head_blob(self, relative: str) -> bytes | None:
+        if relative not in self._head_blobs:
+            self.preload_head_blobs([relative])
+        return self._head_blobs.get(relative)
+
+    def head_memory_text(self, rel_mem: str) -> str:
+        if rel_mem not in self._head_memory_cache:
+            try:
+                self._head_memory_cache[rel_mem] = git('show', f'HEAD:{rel_mem}')
+            except (UnicodeDecodeError, ValueError, OSError) as err:
+                self._head_memory_cache[rel_mem] = err
+        cached = self._head_memory_cache[rel_mem]
+        if isinstance(cached, BaseException):
+            raise cached
+        return cached
+
+
+def _current_git_snapshot() -> _GitSnapshot | None:
+    snap = _ACTIVE_GIT_SNAPSHOT
+    if snap is not None and snap.root == ROOT:
+        return snap
+    return None
+
+
+@contextlib.contextmanager
+def git_snapshot_scope():
+    """Activa un snapshot Git reutilizable durante la operación actual (reentrante)."""
+    global _ACTIVE_GIT_SNAPSHOT
+    prev = _ACTIVE_GIT_SNAPSHOT
+    if prev is not None and prev.root == ROOT:
+        yield prev
+        return
+    snap = _GitSnapshot(ROOT)
+    _ACTIVE_GIT_SNAPSHOT = snap
+    try:
+        yield snap
+    finally:
+        _ACTIVE_GIT_SNAPSHOT = prev
+
+
 def _git_ok() -> bool:
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.git_ok()
     if (ROOT / '.git').exists():
         return True
     return subprocess.run(
@@ -939,6 +1306,9 @@ def _git_ok() -> bool:
 
 
 def _git_has_head() -> bool:
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.has_head()
     return subprocess.run(
         ['git', 'rev-parse', '--verify', 'HEAD'],
         cwd=ROOT, capture_output=True, text=True).returncode == 0
@@ -955,6 +1325,9 @@ def _run_git(command: list[str]) -> str:
 
 
 def diff_files() -> list[str]:
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.diff_files()
     if not _git_ok():
         return []
     files: set[str] = set()
@@ -967,6 +1340,9 @@ def diff_files() -> list[str]:
 
 def tracked_files() -> list[str]:
     """Archivos rastreados por Git en la raíz (sin untracked)."""
+    snap = _current_git_snapshot()
+    if snap is not None:
+        return snap.tracked_files()
     if not _git_ok():
         return []
     return sorted(n for n in _run_git(['git', 'ls-files', '-z']).split('\0') if n)
@@ -975,7 +1351,9 @@ def tracked_files() -> list[str]:
 def build_receipt(patterns: list[str]) -> dict:
     """Recibo RDD: huella de alcance + hash de archivos rastreados que coinciden."""
     files: dict[str, str] = {}
-    for relative in tracked_files():
+    with git_snapshot_scope():
+        tracked = tracked_files()
+    for relative in tracked:
         try:
             if not path_allowed(relative, patterns):
                 continue
@@ -1029,6 +1407,7 @@ def tests_ran(output: str) -> int | None:
     go = len(GO_OK_RE.findall(output))
     if go:
         counts.append(go)
+    counts.extend(_val.parse_extra_test_counts(output))
     return max(counts) if counts else None
 
 
@@ -1053,6 +1432,20 @@ def docs_placeholder_errors() -> list[str]:
 def file_line_delta(relative: str) -> tuple[int, int]:
     """(añadidas, eliminadas) de una ruta respecto a HEAD; untracked cuenta todo como añadido."""
     target = ROOT / relative
+    snap = _current_git_snapshot()
+    if snap is not None:
+        if not snap.git_ok():
+            return 0, 0
+        if snap.has_head():
+            stats = snap.numstat()
+            if relative in stats:
+                return stats[relative]
+            if snap.head_blob(relative) is not None:
+                return 0, 0
+        if not target.is_file():
+            return 0, 0
+        lines = target.read_text(encoding='utf-8', errors='replace').splitlines()
+        return len(lines), 0
     if not (ROOT / '.git').exists() and subprocess.run(
             ['git', 'rev-parse', '--is-inside-work-tree'], cwd=ROOT,
             capture_output=True, text=True).returncode != 0:
@@ -1108,6 +1501,12 @@ def core_shrink_errors(slug: str, memory: dict) -> tuple[list[str], list[str]]:
     """Errores de encogimiento y ids de notas rewrite-core a consumir si el check pasa."""
     errors: list[str] = []
     note_ids: list[str] = []
+    snap = _current_git_snapshot()
+    if snap is not None and snap.git_ok() and snap.has_head():
+        stats = snap.numstat()
+        missing = [r for r in CORE_PATHS if r not in stats]
+        if missing:
+            snap.preload_head_blobs(missing)
     for relative in CORE_PATHS:
         added, deleted = file_line_delta(relative)
         net_removed = deleted - added
@@ -1135,12 +1534,21 @@ def rdd_diff_line_errors(spec: dict) -> list[str]:
         changed = diff_files()
     except RuntimeError as err:
         return [str(err)]
+    candidates: list[str] = []
     for relative in changed:
         try:
             if not path_allowed(relative, patterns):
                 continue
         except ValueError:
             continue
+        candidates.append(relative)
+    snap = _current_git_snapshot()
+    if snap is not None and snap.git_ok() and snap.has_head() and candidates:
+        stats = snap.numstat()
+        missing = [r for r in candidates if r not in stats]
+        if missing:
+            snap.preload_head_blobs(missing)
+    for relative in candidates:
         added, _deleted = file_line_delta(relative)
         total += added
     if total > limit:
@@ -1153,13 +1561,20 @@ def version_mix_errors() -> list[str]:
     target = ROOT / relative
     if not target.is_file():
         return []
-    head = subprocess.run(
-        ['git', 'show', f'HEAD:{relative}'], cwd=ROOT,
-        capture_output=True, check=False)
-    if head.returncode != 0:
-        return []
+    snap = _current_git_snapshot()
+    if snap is not None:
+        head_bytes = snap.head_blob(relative)
+        if head_bytes is None:
+            return []
+    else:
+        head = subprocess.run(
+            ['git', 'show', f'HEAD:{relative}'], cwd=ROOT,
+            capture_output=True, check=False)
+        if head.returncode != 0:
+            return []
+        head_bytes = head.stdout
     try:
-        head_text = head.stdout.decode('utf-8')
+        head_text = head_bytes.decode('utf-8')
     except UnicodeDecodeError:
         return []
     work_text = target.read_text(encoding='utf-8')
@@ -1207,7 +1622,8 @@ def record_verification(slug: str) -> None:
     if slug not in memory.get('tasks', {}):
         raise ValueError(f'No existe memoria para la tarea {slug}')
     fp = code_fingerprint(spec.get('scope', {}).get('allowed_paths', []))
-    memory['tasks'][slug]['verification'] = {'fingerprint': fp, 'at': now()}
+    det_env = bool(config().get('deterministic_env', DEFAULT_DETERMINISTIC_ENV))
+    memory['tasks'][slug]['verification'] = {'fingerprint': fp, 'at': now(), 'deterministic_env': det_env}
     memory['tasks'][slug].setdefault('events', []).append({
         'at': now(), 'event': 'verificación', 'fingerprint': fp,
     })
@@ -1247,27 +1663,52 @@ def cmd_correct(message: str | None) -> None:
     print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
 
 
+def detect_installed_adapters() -> list[str]:
+    """Detecta qué adaptadores de arnés están presentes en el repositorio."""
+    found: set[str] = set()
+    install_path = MEMORY.parent / 'install.json'
+    if install_path.is_file():
+        try:
+            record = json.loads(install_path.read_text(encoding='utf-8'))
+            if isinstance(record, dict) and isinstance(record.get('adapters'), list):
+                for item in record['adapters']:
+                    if item in ADAPTER_NAMES:
+                        found.add(item)
+        except (OSError, ValueError):
+            pass
+    if (ROOT / '.claude' / 'settings.json').is_file() or (ROOT / '.claude' / 'hooks' / 'pretool.py').is_file():
+        found.add('claude-code')
+    if (ROOT / 'AGENTS.microsdd.md').is_file():
+        found.add('agents-md')
+    if (ROOT / '.microharness' / 'hooks' / 'pre-commit').is_file():
+        found.add('git-hooks')
+    return [name for name in ADAPTER_NAMES if name in found]
+
+
 def cmd_doctor(as_json: bool = False) -> int:
-    """Diagnóstico de solo lectura: config, modelos/perfiles, alineación runtime, skills, docs y memoria."""
+    """Diagnóstico de solo lectura: config, modelos/perfiles, adaptadores, runtime, skills, docs y memoria."""
     errors: list[str] = []
     cfg: dict | None = None
-    try:
-        cfg = config()
-    except ValueError as err:
-        errors.append(str(err))
-    if cfg is not None:
-        errors.extend(runtime_alignment_errors(cfg))
-    errors.extend(skill_validation_errors())
-    errors.extend(docs_placeholder_errors())
-    if MEMORY.is_file():
+    with git_snapshot_scope():
         try:
-            errors.extend(memory_integrity(load(MEMORY)))
-        except (OSError, ValueError) as err:
-            errors.append(f'Memoria ilegible: {err}')
-    skills = discover_skills()
+            cfg = config()
+        except ValueError as err:
+            errors.append(str(err))
+        if cfg is not None:
+            errors.extend(runtime_alignment_errors(cfg))
+        errors.extend(skill_validation_errors())
+        errors.extend(docs_placeholder_errors())
+        if MEMORY.is_file():
+            try:
+                errors.extend(memory_integrity(load(MEMORY)))
+            except (OSError, ValueError) as err:
+                errors.append(f'Memoria ilegible: {err}')
+        skills = discover_skills()
+    adapters = detect_installed_adapters()
     payload = {
         'ok': not errors,
         'version': __version__,
+        'adapters': adapters,
         'profile': cfg['profile'] if cfg else None,
         'profile_status': cfg['profile_status'] if cfg else None,
         'model': cfg['model'] if cfg else None,
@@ -1281,6 +1722,7 @@ def cmd_doctor(as_json: bool = False) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if not errors else 1
     print(f'MicroSDD {__version__} · doctor')
+    print('Adaptadores detectados: ' + (', '.join(adapters) if adapters else '(ninguno)'))
     if cfg is not None:
         print(f"Perfil activo: {cfg['profile']} ({cfg['profile_status']}) -> "
               f"{cfg['model']} / {cfg['effort']}")
@@ -1550,8 +1992,10 @@ def _field(task, path: tuple[str, ...]):
 
 def memory_integrity(memory: dict) -> list[str]:
     # Detección relativa a HEAD: no impide editar memory.json; quien confirma fija la nueva base.
+    snap = _current_git_snapshot()
     try:
-        raw = git('show', f'HEAD:{MEMORY.relative_to(ROOT).as_posix()}')
+        rel_mem = MEMORY.relative_to(ROOT).as_posix()
+        raw: str | None = snap.head_memory_text(rel_mem) if snap is not None else git('show', f'HEAD:{rel_mem}')
     except UnicodeDecodeError:
         raw = None  # Existe en HEAD pero no es UTF-8 válido: ilegible, no «no aplica».
     except (ValueError, OSError):
@@ -1672,13 +2116,31 @@ def _fitness_rows(data: bytes) -> list[tuple[int, str, str, int]]:
     return rows
 
 
+def _fitness_is_target(relative: str) -> bool:
+    low = relative.lower()
+    return low.endswith('.py') or Path(low).suffix in _val.FITNESS_GENERIC_EXTS
+
+
+def _fitness_rows_for(relative: str, data: bytes) -> list[tuple[int, str, str, int]]:
+    if relative.lower().endswith('.py'):
+        return _fitness_rows(data)
+    return [(1, '<archivo>', 'líneas', _val.measure_generic_lines(data))]
+
+
 def _fitness_base(relative: str) -> dict[tuple[str, str], int]:
     """Mayor valor en HEAD por (función, medida); vacío si no hay versión analizable."""
-    show = subprocess.run(['git', 'show', f'HEAD:{relative}'], cwd=ROOT, capture_output=True, check=False)
-    if show.returncode:
-        return {}
+    snap = _current_git_snapshot()
+    if snap is not None:
+        head_bytes = snap.head_blob(relative)
+        if head_bytes is None:
+            return {}
+    else:
+        show = subprocess.run(['git', 'show', f'HEAD:{relative}'], cwd=ROOT, capture_output=True, check=False)
+        if show.returncode:
+            return {}
+        head_bytes = show.stdout
     try:
-        rows = _fitness_rows(show.stdout)
+        rows = _fitness_rows_for(relative, head_bytes)
     except FITNESS_ANALYSIS_ERRORS:
         return {}
     base: dict[tuple[str, str], int] = {}
@@ -1689,7 +2151,7 @@ def _fitness_base(relative: str) -> dict[tuple[str, str], int]:
 
 def _fitness_file_errors(relative: str, limits: dict) -> list[str]:
     try:
-        rows = _fitness_rows((ROOT / relative).read_bytes())
+        rows = _fitness_rows_for(relative, (ROOT / relative).read_bytes())
     except FITNESS_ANALYSIS_ERRORS as err:
         return [f'Fitness: {relative}: no se pudo analizar: {err}']
     base = _fitness_base(relative)
@@ -1716,15 +2178,78 @@ def fitness_errors(spec: dict) -> list[str]:
         changed = diff_files()
     except RuntimeError as err:
         return [str(err)]
-    for relative in changed:
-        if (relative.lower().endswith('.py') and path_allowed(relative, patterns)
-                and (ROOT / relative).is_file() and relative not in protected
-                and not path_allowed(relative, test_patterns)):
-            errors.extend(_fitness_file_errors(relative, limits))
+    candidates = [
+        relative for relative in changed
+        if (_fitness_is_target(relative) and path_allowed(relative, patterns)
+            and (ROOT / relative).is_file() and relative not in protected
+            and not path_allowed(relative, test_patterns))
+    ]
+    snap = _current_git_snapshot()
+    if snap is not None and candidates:
+        snap.preload_head_blobs(candidates)
+    for relative in candidates:
+        errors.extend(_fitness_file_errors(relative, limits))
     return errors
 
 
-def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
+def open_questions_errors(spec: dict) -> list[str]:
+    """Valida requirements.open_questions y bloquea dudas bloqueantes sin respuesta."""
+    if spec.get('state') == 'terminado':
+        return []
+    reqs = spec.get('requirements', {})
+    if not isinstance(reqs, dict):
+        return ['requirements debe ser un objeto']
+    if 'open_questions' not in reqs:
+        return []
+    raw = reqs.get('open_questions')
+    if not isinstance(raw, list):
+        return ['requirements.open_questions debe ser una lista de objetos']
+    errors: list[str] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw):
+        tag = f'requirements.open_questions[{idx}]'
+        if not isinstance(item, dict):
+            errors.append(f'{tag} debe ser un objeto')
+            continue
+        unknown = sorted(set(item) - OPEN_QUESTION_KEYS)
+        if unknown:
+            errors.append(f'{tag}: claves no admitidas: {", ".join(unknown)}')
+        qid = item.get('id')
+        qid_ok = isinstance(qid, str) and bool(qid.strip())
+        if not qid_ok:
+            errors.append(f'{tag}.id debe ser una cadena no vacía')
+        elif qid in seen_ids:
+            errors.append(f'{tag}.id duplicado: {qid}')
+        else:
+            seen_ids.add(qid)
+        question = item.get('question')
+        q_ok = isinstance(question, str) and bool(question.strip())
+        if not q_ok:
+            errors.append(f'{tag}.question debe ser una cadena no vacía')
+        blocking = item.get('blocking', True)
+        blocking_ok = isinstance(blocking, bool)
+        if 'blocking' in item and not blocking_ok:
+            errors.append(f'{tag}.blocking debe ser booleano')
+        answer = item.get('answer')
+        ans_ok = answer is None or isinstance(answer, str)
+        if not ans_ok:
+            errors.append(f'{tag}.answer debe ser una cadena o null')
+        resolved_by = item.get('resolved_by')
+        if resolved_by is not None and not isinstance(resolved_by, str):
+            errors.append(f'{tag}.resolved_by debe ser una cadena o null')
+        if qid_ok and q_ok and blocking_ok and ans_ok and blocking:
+            if not (isinstance(answer, str) and answer.strip()):
+                errors.append(f'Duda bloqueante sin resolver ({qid}): {question.strip()}')
+    return errors
+
+
+def _build_run_env(cfg: dict) -> dict[str, str] | None:
+    if not cfg.get('deterministic_env', DEFAULT_DETERMINISTIC_ENV):
+        return None
+    return {**os.environ, **DETERMINISTIC_ENV_VARS}
+
+
+def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, dict, dict]:
     cfg = config()
     path, s, memory = task_files(slug)
     errors: list[str] = []
@@ -1735,7 +2260,7 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         if not entry.name.isascii():
             errors.append(f'Nombre de archivo no ASCII en spec/{slug}/: {entry.name}')
     if errors:
-        return errors
+        return errors, {}, s, cfg
     errors.extend(memory_integrity(memory))
     errors.extend(runtime_alignment_errors(cfg))
     errors.extend(skill_validation_errors())
@@ -1772,9 +2297,15 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
     for a in ids:
         if a not in reqs or a not in tasks:
             errors.append(f'{a} debe estar presente en requerimientos.md y tareas.md')
+    errors.extend(open_questions_errors(s))
     for doc, content in [('requerimientos.md', reqs), ('plan.md', design), ('tareas.md', tasks)]:
         if '[PENDIENTE]' in content or '[evento]' in content or '[entrada' in content or '[prueba o cambio' in content:
             errors.append(f'{doc} conserva marcadores de plantilla')
+        if s.get('state') != 'terminado':
+            lowered = content.lower()
+            for marker in UNRESOLVED_SPEC_MARKERS:
+                if marker.lower() in lowered:
+                    errors.append(f'{doc} contiene dudas o supuestos sin resolver ({marker}); clarifica antes de aprobar')
     if not re.search(r'\b(WHEN|WHILE|IF)\b.+\b(SHALL|THEN)\b', reqs, re.I):
         errors.append('Falta al menos un requisito EARS verificable')
     testing = s.get('testing', {})
@@ -1800,6 +2331,8 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
             errors.append(f'Comando de mutación fuera de la lista blanca: {mutation["command"]}')
         if 'fitness' in testing:
             errors.extend(fitness_config_errors(testing['fitness']))
+        allowed_quality = list(_val.QUALITY_COMMANDS) + allowed[len(TEST_COMMANDS):]
+        errors.extend(_val.validation_config_errors(s, allowed_quality, command_allowed))
     min_tests = testing.get('min_tests', 1)
     if type(min_tests) is not int or min_tests < 1:
         errors.append('testing.min_tests debe ser un entero mayor o igual a 1')
@@ -1834,6 +2367,9 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
                 continue
             if not path_allowed(filename, patterns):
                 errors.append(f'Archivo modificado fuera de scope: {filename}')
+        val_cfg = s.get('validation') if isinstance(s.get('validation'), dict) else {}
+        if s.get('state') != 'terminado' and val_cfg.get('diff_hygiene', True) is True:
+            errors.extend(_val.diff_hygiene_errors(ROOT, changed, patterns, path_allowed))
     if scope and patterns and s.get('state') != 'terminado':
         errors.extend(fitness_errors(s))
     errors.extend(docs_placeholder_errors())
@@ -1842,7 +2378,80 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         shrink_errs, _rewrite_notes = core_shrink_errors(slug, memory)
         errors.extend(shrink_errs)
         errors.extend(rdd_diff_line_errors(s))
+    return errors, testing, s, cfg
+
+
+def _exec_quality_check(item: tuple[list[str], bool, dict[str, str] | None]):
+    cmd, is_gofmt_l, run_env = item
+    try:
+        outcome = subprocess.run(cmd, cwd=ROOT, env=run_env, check=False, timeout=300, capture_output=True)
+        return cmd, is_gofmt_l, outcome, None
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return cmd, is_gofmt_l, None, err
+
+
+def _run_validation_checks(spec: dict, run_env: dict[str, str] | None) -> list[str]:
+    val_cfg = spec.get('validation')
+    checks = val_cfg.get('checks') if isinstance(val_cfg, dict) else None
+    if not isinstance(checks, list) or not checks:
+        return []
+    patterns = spec.get('scope', {}).get('allowed_paths', [])
+    needs_changed = any(chk.get('scope_mode', 'project') == 'changed' for chk in checks)
+    changed: list[str] = []
+    if needs_changed:
+        try:
+            changed = diff_files()
+        except RuntimeError as err:
+            return [str(err)]
+    ready: list[tuple[list[str], bool, dict[str, str] | None]] = []
+    for chk in checks:
+        cmd = list(chk['command'])
+        if chk.get('scope_mode', 'project') == 'changed':
+            exts = {e.lower() for e in chk['extensions']} if 'extensions' in chk else None
+            targets = [
+                rel for rel in changed
+                if path_allowed(rel, patterns) and (ROOT / rel).is_file()
+                and (exts is None or Path(rel).suffix.lower() in exts)
+            ]
+            if not targets:
+                print('OMITIDO (sin archivos modificados):', ' '.join(cmd), flush=True)
+                continue
+            cmd.extend(targets)
+        is_gofmt_l = len(cmd) >= 2 and cmd[0] == 'gofmt' and cmd[1] == '-l'
+        if cmd[0] in ('python', 'python3'):
+            cmd = [sys.executable, *cmd[1:]]
+        ready.append((cmd, is_gofmt_l, run_env))
+    if not ready:
+        return []
+    if len(ready) >= 2:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(ready))) as pool:
+            results = list(pool.map(_exec_quality_check, ready))
+    else:
+        results = [_exec_quality_check(ready[0])]
+    errors: list[str] = []
+    for cmd, is_gofmt_l, outcome, err in results:
+        print('EJECUTANDO:', ' '.join(cmd), flush=True)
+        if err is not None:
+            errors.append(f'No se pudo ejecutar {cmd}: {err}')
+            continue
+        assert outcome is not None
+        echo(outcome.stdout, sys.stdout)
+        echo(outcome.stderr, sys.stderr)
+        if outcome.returncode:
+            errors.append(f'Comando de validación falló ({outcome.returncode}): {cmd}')
+        elif is_gofmt_l and outcome.stdout.strip():
+            errors.append(f'Comando falló (gofmt -l detectó archivos sin formatear): {cmd}')
+    return errors
+
+
+def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
+    with git_snapshot_scope():
+        errors, testing, s, cfg = _validate_static(slug, scope=scope)
     if run and not errors:
+        run_env = _build_run_env(cfg)
+        errors.extend(_run_validation_checks(s, run_env))
+        mutation = testing.get('mutation', {})
+        min_tests = testing.get('min_tests', 1)
         commands = [(c, True) for c in testing['commands']]
         if mutation.get('enabled'):
             commands.append((mutation['command'], False))
@@ -1851,7 +2460,8 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
                 command = [sys.executable, *command[1:]]
             print('EJECUTANDO:', ' '.join(command), flush=True)
             try:
-                outcome = subprocess.run(command, cwd=ROOT, check=False, timeout=300, capture_output=True)
+                outcome = subprocess.run(
+                    command, cwd=ROOT, env=run_env, check=False, timeout=300, capture_output=True)
                 echo(outcome.stdout, sys.stdout)
                 echo(outcome.stderr, sys.stderr)
                 if outcome.returncode:
@@ -1879,19 +2489,24 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
 
 
 def require_human_terminal(action: str) -> None:
-    """approve/seal/allow-test-command solo en terminal interactiva fuera de Claude Code."""
-    if 'CLAUDECODE' in os.environ or sys.stdin is None or not sys.stdin.isatty():
+    """approve/seal/allow-test-command solo en terminal interactiva fuera de sesión de agente."""
+    detected_env = detect_agent_env()
+    if detected_env is not None or sys.stdin is None or not sys.stdin.isatty():
         if action == 'seal':
             suffix = 'seal <slug> --by <nombre> --evidence <texto|@note:id>'
         elif action == 'approve':
             suffix = 'approve <slug> spec --by <nombre> --evidence <texto|@note:id>'
         elif action == 'allow-test-command':
             suffix = 'allow-test-command <token>... --evidence @note:<id>'
+        elif action == 'lint init --apply':
+            suffix = 'lint init --apply'
         else:
             suffix = '<subcomando>'
         hint = _example_sdd_command(suffix)
+        env_detail = f' (entorno de agente: {detected_env})' if detected_env else ''
         raise ValueError(f'{action} es una decisión humana: ejecútalo tú en una terminal '
-                         f'interactiva, fuera de Claude Code (p. ej. {hint}).')
+                         f'interactiva, fuera de Claude Code o sesión de agente{env_detail} '
+                         f'(p. ej. {hint}).')
 
 
 def note_ref_id(evidence: str) -> str | None:
@@ -1998,10 +2613,12 @@ def write_witness(path: Path, spec: dict, task_mem: dict) -> dict:
     close_app = approvals.get('close', {}) or {}
     receipt = task_mem.get('receipt') or {}
     sealed = task_mem.get('sealed_tests') or {}
-    final_code_fp = code_fingerprint(patterns)
+    with git_snapshot_scope():
+        final_code_fp = code_fingerprint(patterns)
+        current_diff = diff_files()
 
     touched: list[str] = []
-    for rel in diff_files():
+    for rel in current_diff:
         try:
             if not path_allowed(rel, patterns):
                 continue
@@ -2040,14 +2657,36 @@ def write_witness(path: Path, spec: dict, task_mem: dict) -> dict:
     return {'path': f'spec/{slug}/testigo.md', 'sha256': hash_file(witness_path), 'at': now()}
 
 
+def _verification_reusable(task_mem: dict, current_fp: str, ttl_s: int) -> bool:
+    """True si el recibo verification coincide con current_fp y sigue dentro del TTL."""
+    if ttl_s <= 0:
+        return False
+    ver = task_mem.get('verification')
+    if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
+        return False
+    raw_at = ver.get('at')
+    if not isinstance(raw_at, str) or not raw_at.strip():
+        return False
+    try:
+        verified_at = datetime.fromisoformat(raw_at)
+    except ValueError:
+        return False
+    if verified_at.tzinfo is None:
+        verified_at = verified_at.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - verified_at).total_seconds()
+    return -60 <= age <= ttl_s
+
+
 @memory_lock()
-def approve(slug: str, phase: str, by: str, evidence: str) -> None:
+def approve(slug: str, phase: str, by: str, evidence: str, *, force_run: bool = False) -> None:
     # Se registra una declaración, no una identidad autenticada. Requiere decisión humana explícita.
     maybe_require_human_terminal('approve', evidence, slug=slug, phase=phase, by=by)
-    _reject_if_memory_corrupt()
-    path, spec, memory = task_files(slug)
+    with git_snapshot_scope():
+        _reject_if_memory_corrupt()
+        path, spec, memory = task_files(slug)
     if not by.strip() or not evidence.strip():
         raise ValueError('Se requiere autor de aprobación y texto de evidencia explícita.')
+    reused_verification = False
     if phase == 'spec':
         if spec['state'] == 'terminado':
             raise ValueError('La tarea terminó; inicia una nueva spec para otro cambio.')
@@ -2061,9 +2700,17 @@ def approve(slug: str, phase: str, by: str, evidence: str) -> None:
         if memory['tasks'][slug].get('review') != 'APROBADO':
             raise ValueError('Falta revisión independiente APROBADO registrada.')
         expected = memory['tasks'][slug].get('review_fingerprint')
-        if expected != code_fingerprint(spec['scope']['allowed_paths']):
+        with git_snapshot_scope():
+            current_fp = code_fingerprint(spec['scope']['allowed_paths'])
+        if expected != current_fp:
             raise ValueError('El código cambió después de la revisión: requiere otra revisión.')
-        failures = validate(slug, run=True)
+        cfg = config()
+        reused_verification = (
+            not force_run
+            and not cfg['reverify_on_close']
+            and _verification_reusable(memory['tasks'][slug], current_fp, cfg['verification_ttl_s'])
+        )
+        failures = validate(slug, run=not reused_verification)
         if failures:
             raise ValueError('Puerta de calidad fallida: ' + '; '.join(failures))
     note_id = note_ref_id(evidence)
@@ -2080,7 +2727,10 @@ def approve(slug: str, phase: str, by: str, evidence: str) -> None:
         memory['tasks'][slug]['odd_retries'] = 0
         memory['tasks'][slug]['receipt'] = build_receipt(spec.get('scope', {}).get('allowed_paths', []))
         clear_rdd_runtime(slug)
-    memory['tasks'][slug]['events'].append({'at': now(), 'event': f'aprobación_{phase}', 'by': by})
+    event_entry: dict = {'at': now(), 'event': f'aprobación_{phase}', 'by': by}
+    if phase == 'close':
+        event_entry['verification_reused'] = reused_verification
+    memory['tasks'][slug]['events'].append(event_entry)
     if phase == 'spec':
         spec['state'] = 'proceso'
     else:
@@ -2110,25 +2760,26 @@ def approve(slug: str, phase: str, by: str, evidence: str) -> None:
 
 @memory_lock()
 def review(slug: str, verdict: str, evidence: str) -> None:
-    _reject_if_memory_corrupt()
-    path, spec, memory = task_files(slug)
-    if spec['state'] != 'proceso' or not memory['tasks'][slug]['approvals']['spec']:
-        raise ValueError('La tarea no está en proceso con spec aprobada.')
-    if not evidence.strip():
-        raise ValueError('Registra evidencia concreta del dictamen.')
-    task = memory['tasks'][slug]
-    if verdict == 'APROBADO':
-        current_fp = code_fingerprint(spec['scope']['allowed_paths'])
-        ver = task.get('verification')
-        if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
-            raise ValueError(
-                'Falta recibo de verificación de check --run con la huella actual; '
-                'ejecuta check --run antes de review APROBADO')
-    task['iterations'] += 1
-    if task['iterations'] > spec['max_iterations']:
-        raise ValueError('Se agotó max_iterations; requiere intervención humana.')
-    task['review'] = verdict
-    task['review_fingerprint'] = code_fingerprint(spec['scope']['allowed_paths']) if verdict == 'APROBADO' else None
+    with git_snapshot_scope():
+        _reject_if_memory_corrupt()
+        path, spec, memory = task_files(slug)
+        if spec['state'] != 'proceso' or not memory['tasks'][slug]['approvals']['spec']:
+            raise ValueError('La tarea no está en proceso con spec aprobada.')
+        if not evidence.strip():
+            raise ValueError('Registra evidencia concreta del dictamen.')
+        task = memory['tasks'][slug]
+        current_fp = code_fingerprint(spec['scope']['allowed_paths']) if verdict == 'APROBADO' else None
+        if verdict == 'APROBADO':
+            ver = task.get('verification')
+            if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
+                raise ValueError(
+                    'Falta recibo de verificación de check --run con la huella actual; '
+                    'ejecuta check --run antes de review APROBADO')
+        task['iterations'] += 1
+        if task['iterations'] > spec['max_iterations']:
+            raise ValueError('Se agotó max_iterations; requiere intervención humana.')
+        task['review'] = verdict
+        task['review_fingerprint'] = current_fp
     task['events'].append({'at': now(), 'event': 'revisión', 'verdict': verdict, 'evidence': evidence})
     if verdict == 'RECHAZADO' and task['iterations'] >= spec['max_iterations']:
         spec['state'] = 'pendiente'
@@ -2294,6 +2945,10 @@ def seal(slug: str, by: str, evidence: str) -> None:
         hashes[relative] = hash_file(target)
         if relative.lower().endswith('.py'):
             counts[relative] = count_assertions(target, relative)
+        else:
+            non_py_count = _val.count_assertions_non_python(target, relative)
+            if non_py_count is not None:
+                counts[relative] = non_py_count
     task = memory['tasks'][slug]
     reductions = assertion_reductions(task.get('sealed_assertions', {}), counts, hashes)
     note_id = note_ref_id(evidence)
@@ -2567,15 +3222,136 @@ def _configure_stdio_utf8() -> None:
             continue
 
 
+def cmd_detect(as_json: bool = False, write_profile: bool = False) -> int:
+    """Detecta stack, linters, herramientas y estilo del proyecto (solo lectura salvo --write-profile)."""
+    profile = _detect.detect_project(ROOT)
+    if write_profile:
+        dump(MEMORY.parent / 'project-profile.json', profile)
+    if as_json:
+        print(json.dumps(profile, ensure_ascii=False, indent=2))
+        return 0
+    stacks = ', '.join(profile.get('stacks') or []) or '(ninguno)'
+    style = profile.get('style') or {}
+    print(f'MicroSDD {__version__} · detect')
+    print(f'Stacks: {stacks}' + (' (TypeScript)' if profile.get('has_typescript') else ''))
+    print(f"Estilo inferido ({style.get('sample_files', 0)} archivos): "
+          f"eol={style.get('eol', 'lf')} indent={style.get('indent_style', 'space')}:{style.get('indent_size', 4)} "
+          f"line_length={style.get('line_length', 100)}")
+    for stack, items in sorted((profile.get('existing_configs') or {}).items()):
+        if items:
+            print(f'  config {stack}: {", ".join(items)}')
+    if profile.get('suggested_testing_commands'):
+        print('Tests sugeridos: ' + ', '.join(' '.join(c) for c in profile['suggested_testing_commands']))
+    if profile.get('suggested_validation_checks'):
+        checks_txt = ', '.join(
+            f"{c['kind']}:{' '.join(c['command'])}" + ('' if c.get('available') else ' (no instalado)')
+            for c in profile['suggested_validation_checks']
+        )
+        print('Checks sugeridos: ' + checks_txt)
+    if write_profile:
+        print('Perfil guardado en .microharness/project-profile.json.')
+    return 0
+
+
+def cmd_lint_init(apply: bool = False, stacks: list[str] | None = None) -> int:
+    """Previsualiza o genera configuraciones de linters calibradas al estilo detectado."""
+    if apply:
+        require_human_terminal('lint init --apply')
+    profile = _detect.detect_project(ROOT)
+    plan = _detect.plan_lint_init(ROOT, profile, stacks_filter=stacks)
+    entries = plan.get('entries') or []
+    print('Plan lint init:')
+    if not entries:
+        print('  (sin configuraciones aplicables para los stacks detectados)')
+    for entry in entries:
+        tag = {'create': 'crear', 'keep': 'conservar', 'skip': 'omitir'}.get(entry['action'], entry['action'])
+        print(f"  [{tag}] {entry['path']} — {entry['reason']}")
+    for hint in plan.get('install_hints') or []:
+        print(f'AVISO: {hint}')
+    if not apply:
+        print('Simulación (--dry-run): no se escribió nada.')
+        return 0
+    created = _detect.apply_lint_init(ROOT, plan)
+    print(f'Archivos creados: {", ".join(created)}' if created else 'Sin archivos nuevos por crear.')
+    return 0
+
+
+def cmd_guard(role: str | None = None, action: str | None = None, path: str | None = None,
+              cmd: str | None = None, diff: bool = False, staged: bool = False,
+              as_json: bool = False) -> int:
+    """Evalúa reglas canónicas del arnés sobre una acción puntual o un diff/índice Git."""
+    is_diff_mode = bool(diff or staged)
+    if is_diff_mode and any(x is not None for x in (action, path, cmd)):
+        raise ValueError('guard: usa --diff/--staged o bien --role/--action, no ambos.')
+    policy = _load_policy_mod()
+    if is_diff_mode:
+        errors = list(policy.evaluate_diff_guard(ROOT, role=role, staged_only=bool(staged)))
+        if staged and role is None:
+            if MEMORY.is_file():
+                try:
+                    errors.extend(memory_integrity(load(MEMORY)))
+                except (OSError, ValueError) as err:
+                    errors.append(f'Memoria ilegible: {err}')
+            active_specs = policy._find_active_specs(ROOT)
+            run_hygiene = True
+            if len(active_specs) == 1:
+                val_cfg = active_specs[0].get('validation')
+                if isinstance(val_cfg, dict) and val_cfg.get('diff_hygiene') is False:
+                    run_hygiene = False
+            if run_hygiene:
+                staged_files, git_err = policy._git_changed_files(ROOT, staged_only=True)
+                if not git_err and staged_files:
+                    errors.extend(_val.diff_hygiene_errors(ROOT, staged_files, ['**'], lambda _r, _p: True))
+        deduped: list[str] = []
+        for err in errors:
+            if err not in deduped:
+                deduped.append(err)
+        if as_json:
+            print(json.dumps({
+                'ok': not deduped,
+                'mode': 'diff',
+                'staged': bool(staged),
+                'role': role,
+                'errors': deduped,
+            }, ensure_ascii=False, indent=2))
+        elif deduped:
+            for err in deduped:
+                print('ERROR:', err, file=sys.stderr)
+        else:
+            print('OK: guard diff sin violaciones.')
+        return 0 if not deduped else 1
+
+    if not role or not action:
+        raise ValueError('guard requiere --diff/--staged o bien --role y --action.')
+    act_low = action.strip().lower()
+    if act_low in ('edit', 'write', 'multiedit') and not path:
+        raise ValueError(f'guard --action {action} requiere --path.')
+    if act_low in ('shell', 'bash', 'exec', 'powershell') and not cmd:
+        raise ValueError(f'guard --action {action} requiere --cmd.')
+    event = {'role': role, 'action': action, 'path': path, 'command': cmd, 'cwd': str(ROOT)}
+    reason = policy.evaluate_tool_call(event)
+    if as_json:
+        print(json.dumps({
+            'ok': reason is None,
+            'decision': 'allow' if reason is None else 'deny',
+            'reason': reason,
+        }, ensure_ascii=False, indent=2))
+    elif reason is None:
+        print('OK: permitido.')
+    else:
+        print('ERROR:', reason, file=sys.stderr)
+    return 0 if reason is None else 1
+
+
 def main() -> int:
     _configure_stdio_utf8()
     p = argparse.ArgumentParser(description='MicroSDD · validación y memoria, no orquestación LLM')
     p.add_argument('--version', action='version', version=f'MicroSDD {__version__}')
     sub = p.add_subparsers(dest='command', required=True)
-    sub.add_parser('init')
+    init_p = sub.add_parser('init'); init_p.add_argument('--detect', action='store_true')
     sub.add_parser('new').add_argument('slug')
     check = sub.add_parser('check'); check.add_argument('slug'); check.add_argument('--run', action='store_true'); check.add_argument('--no-scope', action='store_true')
-    ap = sub.add_parser('approve'); ap.add_argument('slug'); ap.add_argument('phase', choices=('spec', 'close')); ap.add_argument('--by', required=True); ap.add_argument('--evidence', required=True)
+    ap = sub.add_parser('approve'); ap.add_argument('slug'); ap.add_argument('phase', choices=('spec', 'close')); ap.add_argument('--by', required=True); ap.add_argument('--evidence', required=True); ap.add_argument('--force-run', action='store_true', help='Re-ejecuta pruebas en approve close aunque el recibo verification siga vigente.')
     rev = sub.add_parser('review'); rev.add_argument('slug'); rev.add_argument('verdict', choices=('APROBADO', 'RECHAZADO')); rev.add_argument('--evidence', required=True)
     se = sub.add_parser('seal'); se.add_argument('slug'); se.add_argument('--by', required=True); se.add_argument('--evidence', required=True)
     no = sub.add_parser('note')
@@ -2597,6 +3373,23 @@ def main() -> int:
     corr = sub.add_parser('correct'); corr.add_argument('message', nargs='?', default='')
     crep = sub.add_parser('corrections'); crep.add_argument('--since', required=True)
     doc_p = sub.add_parser('doctor'); doc_p.add_argument('--json', action='store_true', dest='as_json')
+    det_p = sub.add_parser('detect')
+    det_p.add_argument('--json', action='store_true', dest='as_json')
+    det_p.add_argument('--write-profile', action='store_true')
+    lint_p = sub.add_parser('lint')
+    lint_sub = lint_p.add_subparsers(dest='lint_action', required=True)
+    lint_init_p = lint_sub.add_parser('init')
+    lint_init_p.add_argument('--dry-run', action='store_true')
+    lint_init_p.add_argument('--apply', action='store_true')
+    lint_init_p.add_argument('--stack', action='append', choices=('python', 'js-ts', 'go', 'rust', 'kotlin'))
+    grd_p = sub.add_parser('guard')
+    grd_p.add_argument('--role')
+    grd_p.add_argument('--action', choices=('edit', 'write', 'shell', 'read'))
+    grd_p.add_argument('--path')
+    grd_p.add_argument('--cmd')
+    grd_p.add_argument('--diff', action='store_true')
+    grd_p.add_argument('--staged', action='store_true')
+    grd_p.add_argument('--json', action='store_true', dest='as_json')
     sym_p = sub.add_parser('symbols'); sym_p.add_argument('paths', nargs='*', metavar='ruta')
     args = p.parse_args()
     try:
@@ -2605,7 +3398,7 @@ def main() -> int:
                                          slug=getattr(args, 'slug', None),
                                          phase=getattr(args, 'phase', None),
                                          by=getattr(args, 'by', '') or '')
-        if args.command == 'init': ensure_init()
+        if args.command == 'init': ensure_init(detect=args.detect)
         elif args.command == 'new': new(args.slug)
         elif args.command == 'check':
             failures = validate(args.slug, run=args.run, scope=not args.no_scope)
@@ -2617,7 +3410,11 @@ def main() -> int:
             note_ids = pending_rewrite_notes(args.slug)
             consume_rewrite_notes(args.slug, note_ids)
             print('OK: spec, alcance, hashes y' + (' ejecución de pruebas.' if args.run else ' estructura.'))
-        elif args.command == 'approve': approve(args.slug, args.phase, args.by, args.evidence)
+        elif args.command == 'approve':
+            if args.force_run:
+                approve(args.slug, args.phase, args.by, args.evidence, force_run=True)
+            else:
+                approve(args.slug, args.phase, args.by, args.evidence)
         elif args.command == 'review': review(args.slug, args.verdict, args.evidence)
         elif args.command == 'seal': seal(args.slug, args.by, args.evidence)
         elif args.command == 'note':
@@ -2635,6 +3432,17 @@ def main() -> int:
         elif args.command == 'correct': cmd_correct(args.message)
         elif args.command == 'corrections': cmd_corrections(args.since)
         elif args.command == 'doctor': return cmd_doctor(as_json=args.as_json)
+        elif args.command == 'detect': return cmd_detect(as_json=args.as_json, write_profile=args.write_profile)
+        elif args.command == 'lint':
+            if args.lint_action == 'init':
+                if args.dry_run and args.apply:
+                    raise ValueError('Usa --dry-run o --apply, no ambos.')
+                return cmd_lint_init(apply=args.apply, stacks=args.stack)
+        elif args.command == 'guard':
+            return cmd_guard(
+                role=args.role, action=args.action, path=args.path, cmd=args.cmd,
+                diff=args.diff, staged=args.staged, as_json=args.as_json,
+            )
         elif args.command == 'symbols':
             print(json.dumps(symbols(args.paths), separators=(',', ':')))
         return 0

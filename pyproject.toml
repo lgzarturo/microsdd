@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "microsdd"
-version = "1.8.0"
+version = "1.9.0"
 description = "MicroSDD for Claude Opus 5.5: micro arnés SDD por proyecto para Claude Code (no global)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,6 +31,10 @@ packages = ["src/microsdd"]
 ".claude/skills/sdd-security/references/herramientas-bloqueo.md" = "microsdd/payload/.claude/skills/sdd-security/references/herramientas-bloqueo.md"
 ".microharness/sdd.py" = "microsdd/payload/.microharness/sdd.py"
 ".microharness/paths.py" = "microsdd/payload/.microharness/paths.py"
+".microharness/runtime_meta.py" = "microsdd/payload/.microharness/runtime_meta.py"
+".microharness/validation.py" = "microsdd/payload/.microharness/validation.py"
+".microharness/project_detect.py" = "microsdd/payload/.microharness/project_detect.py"
+".microharness/policy.py" = "microsdd/payload/.microharness/policy.py"
 ".microharness/python.sh" = "microsdd/payload/.microharness/python.sh"
 ".microharness/python.ps1" = "microsdd/payload/.microharness/python.ps1"
 ".microharness/python.cmd" = "microsdd/payload/.microharness/python.cmd"
@@ -53,6 +57,10 @@ include = [
   ".claude/skills/sdd-security/references/herramientas-bloqueo.md",
   ".microharness/sdd.py",
   ".microharness/paths.py",
+  ".microharness/runtime_meta.py",
+  ".microharness/validation.py",
+  ".microharness/project_detect.py",
+  ".microharness/policy.py",
   ".microharness/python.sh",
   ".microharness/python.ps1",
   ".microharness/python.cmd",

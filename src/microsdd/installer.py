@@ -29,7 +29,7 @@ NAME = 'MicroSDD for Claude Opus 5.5'
 PAYLOAD = Path(__file__).resolve().parent / 'payload'
 # Única fuente del manifiesto: ruta en el payload -> ruta en el destino.
 # pyproject.toml lo replica explícitamente; la prueba AC-10 verifica la coherencia.
-MANIFEST = {
+CLAUDE_MANIFEST = {
     '.claude/agents/lider.md': '.claude/agents/lider.md',
     '.claude/agents/autor.md': '.claude/agents/autor.md',
     '.claude/agents/implementador.md': '.claude/agents/implementador.md',
@@ -43,14 +43,26 @@ MANIFEST = {
     '.claude/skills/sdd-security/references/herramientas-bloqueo.md': (
         '.claude/skills/sdd-security/references/herramientas-bloqueo.md'
     ),
-    '.microharness/sdd.py': '.microharness/sdd.py',
-    '.microharness/paths.py': '.microharness/paths.py',
-    '.microharness/python.sh': '.microharness/python.sh',
-    '.microharness/python.ps1': '.microharness/python.ps1',
-    '.microharness/python.cmd': '.microharness/python.cmd',
     'CLAUDE.md': 'CLAUDE.microsdd.md',
     '.claude/settings.json': '.claude/settings.json',
 }
+CORE_MANIFEST = {
+    '.microharness/sdd.py': '.microharness/sdd.py',
+    '.microharness/paths.py': '.microharness/paths.py',
+    '.microharness/runtime_meta.py': '.microharness/runtime_meta.py',
+    '.microharness/validation.py': '.microharness/validation.py',
+    '.microharness/project_detect.py': '.microharness/project_detect.py',
+    '.microharness/policy.py': '.microharness/policy.py',
+    '.microharness/python.sh': '.microharness/python.sh',
+    '.microharness/python.ps1': '.microharness/python.ps1',
+    '.microharness/python.cmd': '.microharness/python.cmd',
+}
+MANIFEST = {**CLAUDE_MANIFEST, **CORE_MANIFEST}
+AGENTS_MICROSDD = 'AGENTS.microsdd.md'
+AGENTS_MD = 'AGENTS.md'
+GIT_HOOKS_DIR = '.microharness/hooks'
+GIT_HOOK_PRE_COMMIT = '.microharness/hooks/pre-commit'
+GIT_HOOK_COMMIT_MSG = '.microharness/hooks/commit-msg'
 # Solo con microsdd install --with-metrics (no van en MANIFEST ni en instalación por defecto).
 METRICS_MANIFEST = {
     '.microharness/metrics.py': '.microharness/metrics.py',
@@ -76,37 +88,34 @@ AGENT_REL_PATHS = (
     '.claude/agents/implementador.md',
     '.claude/agents/revisor.md',
 )
-AGENT_NAMES = ('lider', 'autor', 'implementador', 'revisor')
-DEFAULT_MODEL = 'claude-opus-5-5'
-DEFAULT_EFFORT = 'medium'
-DEFAULT_PROFILE_ID = 'opus-5-5-medium'
-EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-# Réplica mínima de BUILTIN_PROFILES (.microharness/sdd.py) para resolver perfiles en install sin importar sdd.py.
-BUILTIN_PROFILES = {
-    DEFAULT_PROFILE_ID: {'model': DEFAULT_MODEL, 'effort': DEFAULT_EFFORT},
-    'opus-5-5-high': {'model': 'claude-opus-5-5', 'effort': 'high'},
-    'fable-5-2-high': {'model': 'claude-fable-5-2', 'effort': 'high'},
-    'sonnet-5-5-high': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
-    'sonnet-5-5-medium': {'model': 'claude-sonnet-5-5', 'effort': 'medium'},
-    'haiku-5-5-medium': {'model': 'claude-haiku-5-5', 'effort': 'medium'},
-    'hybrid-opus-sonnet': {
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'implementador': {'model': 'claude-sonnet-5-5', 'effort': 'high'},
-            'revisor': {'model': 'claude-opus-5-5', 'effort': 'high'},
-        },
-    },
-    'hybrid-fable-opus': {
-        'model': 'claude-opus-5-5',
-        'effort': 'medium',
-        'agents': {
-            'autor': {'model': 'claude-fable-5-2', 'effort': 'high'},
-            'revisor': {'model': 'claude-fable-5-2', 'effort': 'high'},
-        },
-    },
-}
-FRONTMATTER_RE = re.compile(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', re.DOTALL)
+def _load_runtime_meta():
+    for candidate in (
+            PAYLOAD / '.microharness' / 'runtime_meta.py',
+            Path(__file__).resolve().parents[2] / '.microharness' / 'runtime_meta.py',
+    ):
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location('_microsdd_runtime_meta_inst', candidate)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise RuntimeError('No se pudo cargar .microharness/runtime_meta.py')
+
+
+_rmeta = _load_runtime_meta()
+AGENT_NAMES = _rmeta.AGENT_NAMES
+ADAPTER_NAMES = getattr(_rmeta, 'ADAPTER_NAMES', ('claude-code', 'agents-md', 'git-hooks'))
+DEFAULT_ADAPTER = getattr(_rmeta, 'DEFAULT_ADAPTER', 'claude-code')
+AGENT_ENV_VARS = getattr(_rmeta, 'AGENT_ENV_VARS', ('CLAUDECODE',))
+detect_agent_env = _rmeta.detect_agent_env
+DEFAULT_MODEL = _rmeta.DEFAULT_MODEL
+DEFAULT_EFFORT = _rmeta.DEFAULT_EFFORT
+DEFAULT_PROFILE_ID = _rmeta.DEFAULT_PROFILE_ID
+EFFORTS = _rmeta.EFFORTS
+BUILTIN_PROFILES = _rmeta.BUILTIN_PROFILES
+FRONTMATTER_RE = _rmeta.FRONTMATTER_RE
+parse_frontmatter = _rmeta.parse_frontmatter
+apply_frontmatter_fields = _rmeta.apply_frontmatter_fields
 BEGIN = '<!-- microsdd:begin -->'
 END = '<!-- microsdd:end -->'
 BLOCK = (BEGIN,
@@ -117,6 +126,122 @@ BLOCK = (BEGIN,
          '',
          '@CLAUDE.microsdd.md',
          END)
+AGENTS_BLOCK = (
+    BEGIN,
+    f'## {NAME}',
+    '',
+    f'Este repositorio usa {NAME}: micro arnés SDD por proyecto, agnóstico al stack y al agente.',
+    '',
+    f'Lee y sigue el contrato operativo en `{AGENTS_MICROSDD}`, `docs/` y `.microharness/memory.json`.',
+    END,
+)
+
+
+def normalize_adapters(raw: list[str] | None) -> list[str]:
+    if not raw:
+        return [DEFAULT_ADAPTER]
+    chosen: set[str] = set()
+    for item in raw:
+        for part in str(item).split(','):
+            name = part.strip().lower()
+            if not name:
+                raise ValueError('ERROR: nombre de adaptador vacío en --adapter.')
+            if name == 'all':
+                chosen.update(ADAPTER_NAMES)
+                continue
+            if name not in ADAPTER_NAMES:
+                raise ValueError(
+                    f'ERROR: adaptador desconocido {name!r} '
+                    f'(admitidos: {", ".join(ADAPTER_NAMES)}, all).')
+            chosen.add(name)
+    return [name for name in ADAPTER_NAMES if name in chosen] or [DEFAULT_ADAPTER]
+
+
+def render_agents_microsdd() -> bytes:
+    lines = (
+        '# MicroSDD: contrato agnóstico al agente',
+        '',
+        'MicroSDD es un micro arnés SDD (*Spec-Driven Development*) por proyecto, sin dependencias externas.',
+        'Las reglas en Markdown guían al agente; la verificación real corre en `.microharness/sdd.py` y `.microharness/policy.py`.',
+        '',
+        '## Roles y fronteras',
+        '',
+        '- `lider`: coordina el flujo, escribe solo `docs/` y `spec/` (sin código ejecutable en ellos) y registra dictámenes/cierres.',
+        '- `autor`: especifica y actualiza únicamente `spec/<slug>/{spec.json,requerimientos.md,plan.md,tareas.md}`.',
+        '- `implementador`: edita código autorizado en el recibo RDD (`receipt.allowed_paths`) con cambios quirúrgicos (ODD).',
+        '- `revisor`: solo lectura; inspecciona cambios y ejecuta `check <slug> --run`.',
+        '',
+        '## Reglas operativas obligatorias',
+        '',
+        '1. Antes de editar, lee `docs/AGENT.md`, `docs/arquitectura.md`, `docs/convenciones.md`, `docs/especificaciones.md` y `.microharness/memory.json`.',
+        '2. **Clarificar antes de actuar**: no apruebes ni implementes una spec con `requirements.open_questions` bloqueantes sin respuesta ni marcadores `[DUDA]`, `[POR CLARIFICAR]`, `[TBD]`.',
+        '3. Antes de editar o ejecutar un comando en nombre de un rol, valida con `python .microharness/sdd.py guard --role <rol> --action <edit|write|shell> ...`.',
+        '4. Antes de confirmar cambios, valida el diff completo con `python .microharness/sdd.py guard --diff --staged`.',
+        '5. Nunca modifiques `.microharness/memory.json` ni `.microharness/config.json` directamente ni deshabilites comprobaciones.',
+        '6. Mensajes de commit según Conventional Commits validados por `python .microharness/sdd.py commit-check "<asunto>"`.',
+        '',
+        '## CLI portable',
+        '',
+        '- Multiplataforma: `python .microharness/sdd.py <subcomando>` (Unix/macOS también `sh .microharness/python.sh .microharness/sdd.py ...`).',
+        '- Flujo: `init [--detect]` -> `new <slug>` -> `check <slug>` -> `approve <slug> spec` -> `seal <slug>` -> `check <slug> --run` -> `review <slug> APROBADO` -> `approve <slug> close`.',
+        '- Utilidades: `detect`, `lint init [--dry-run|--apply]`, `doctor [--json]`, `guard`.',
+        '',
+    )
+    return '\n'.join(lines).encode('utf-8')
+
+
+def _render_pre_commit_hook() -> bytes:
+    lines = (
+        '#!/bin/sh',
+        '# Hook pre-commit de MicroSDD: valida cambios staged con sdd.py guard --diff --staged.',
+        'set -eu',
+        'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
+        'exec sh "$ROOT/.microharness/python.sh" "$ROOT/.microharness/sdd.py" guard --diff --staged',
+        '',
+    )
+    return '\n'.join(lines).encode('utf-8')
+
+
+def _render_commit_msg_hook() -> bytes:
+    lines = (
+        '#!/bin/sh',
+        '# Hook commit-msg de MicroSDD: valida la primera linea con sdd.py commit-check.',
+        'set -eu',
+        'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
+        'MSG_FILE="${1:?falta archivo de mensaje de commit}"',
+        'SUBJECT="$(head -n 1 "$MSG_FILE" | tr -d \'\\r\')"',
+        'case "$SUBJECT" in',
+        '    Merge\\ *|Revert\\ \\"*|fixup!\\ *|squash!\\ *) exit 0 ;;',
+        'esac',
+        'exec sh "$ROOT/.microharness/python.sh" "$ROOT/.microharness/sdd.py" commit-check "$SUBJECT"',
+        '',
+    )
+    return '\n'.join(lines).encode('utf-8')
+
+
+def _git_config_get_hooks_path(target: Path) -> str | None:
+    res = subprocess.run(
+        ['git', '-C', str(target), 'config', '--local', '--get', 'core.hooksPath'],
+        capture_output=True, text=True, errors='replace',
+    )
+    if res.returncode != 0:
+        return None
+    val = res.stdout.strip()
+    return val or None
+
+
+def _git_config_set_hooks_path(target: Path, value: str) -> None:
+    subprocess.run(
+        ['git', '-C', str(target), 'config', '--local', 'core.hooksPath', value],
+        check=True, capture_output=True, text=True, errors='replace',
+    )
+
+
+def _git_config_unset_hooks_path(target: Path) -> None:
+    subprocess.run(
+        ['git', '-C', str(target), 'config', '--local', '--unset-all', 'core.hooksPath'],
+        capture_output=True, text=True, errors='replace',
+    )
 
 
 def version() -> str:
@@ -190,45 +315,6 @@ def target_runtime(target: Path) -> tuple[str, str]:
     """Modelo y esfuerzo efectivos desde config.json del destino (fuente de verdad) o defaults."""
     model, effort, _ = target_agent_runtimes(target)
     return model, effort
-
-
-def parse_frontmatter(text: str) -> dict[str, str]:
-    match = FRONTMATTER_RE.match(text)
-    if not match:
-        return {}
-    fields: dict[str, str] = {}
-    for line in match.group(1).splitlines():
-        if not line.strip() or line[0].isspace() or line.lstrip().startswith('#'):
-            continue
-        if ':' not in line:
-            continue
-        key, _, value = line.partition(':')
-        fields[key.strip()] = value.strip()
-    return fields
-
-
-def apply_frontmatter_fields(text: str, updates: dict[str, str]) -> str:
-    match = FRONTMATTER_RE.match(text)
-    if match:
-        body = text[match.end():]
-        lines = match.group(1).splitlines()
-    else:
-        body = text
-        lines = []
-    seen: set[str] = set()
-    new_lines: list[str] = []
-    for line in lines:
-        if ':' in line and not line[0].isspace():
-            key = line.partition(':')[0].strip()
-            if key in updates:
-                new_lines.append(f'{key}: {updates[key]}')
-                seen.add(key)
-                continue
-        new_lines.append(line)
-    for key, value in updates.items():
-        if key not in seen:
-            new_lines.append(f'{key}: {value}')
-    return '---\n' + '\n'.join(new_lines) + '\n---\n' + body
 
 
 def _agent_role_from_rel(rel: str) -> str | None:
@@ -322,16 +408,26 @@ def check_target(target: Path, home: Path) -> str | None:
     return None
 
 
-def registry_block(existing: bytes | None, agents: bool) -> bytes:
+def _append_block_bytes(existing: bytes | None, block_lines: tuple[str, ...],
+                        prefix_lines: list[str] | None = None) -> bytes:
     if existing is None:
-        lines = (['@AGENTS.md', ''] if agents else []) + list(BLOCK)
+        lines = list(prefix_lines or []) + list(block_lines)
         return ('\n'.join(lines) + '\n').encode('utf-8')
     eol = b'\r\n' if existing.count(b'\r\n') * 2 > existing.count(b'\n') else b'\n'
-    block = eol.join(line.encode('utf-8') for line in BLOCK) + eol
+    block = eol.join(line.encode('utf-8') for line in block_lines) + eol
     if not existing:
         return block
     separator = eol if existing.endswith(b'\n') else eol + eol
     return existing + separator + block
+
+
+def registry_block(existing: bytes | None, agents: bool) -> bytes:
+    prefix = ['@AGENTS.md', ''] if agents else []
+    return _append_block_bytes(existing, BLOCK, prefix)
+
+
+def agents_registry_block(existing: bytes | None) -> bytes:
+    return _append_block_bytes(existing, AGENTS_BLOCK)
 
 
 def load_settings(path: Path) -> dict | None:
@@ -492,49 +588,92 @@ def write_record(target: Path, record: dict) -> None:
         path.write_bytes(data)
 
 
+def _marked_md_record(label: str | None, content: bytes | None, before: bytes,
+                      prev_info: dict | None) -> dict | None:
+    if label == 'crear' and content is not None:
+        return {'mode': 'created', 'text': content.decode('utf-8')}
+    if label == 'anexar registro' and content is not None:
+        return {'mode': 'appended', 'text': content[len(before):].decode('utf-8')}
+    return prev_info
+
+
 def install_record(actions, previous: dict | None, applied: dict, claude_before: bytes,
-                    settings_local_added: list[str] | None = None,
-                    with_metrics: bool = False) -> dict:
+                   settings_local_added: list[str] | None = None,
+                   with_metrics: bool = False,
+                   *,
+                   adapters: list[str] | None = None,
+                   agents_before: bytes = b'',
+                   git_hooks_info: dict | None = None) -> dict:
+    selected = normalize_adapters(adapters)
+    has_claude = 'claude-code' in selected
     labels = {dst: (label, content) for label, dst, _, content in actions}
-    old = (previous or {}).get("settings", {})
-    label, content = labels["CLAUDE.md"]
-    if label == "crear":
-        claude_md = {"mode": "created", "text": content.decode("utf-8")}
-    elif label == "anexar registro":
-        claude_md = {"mode": "appended", "text": content[len(claude_before):].decode("utf-8")}
+    old = (previous or {}).get('settings', {})
+    if has_claude:
+        c_label, c_content = labels.get('CLAUDE.md', ('sin cambios', None))
+        claude_md = _marked_md_record(c_label, c_content, claude_before, (previous or {}).get('claude_md'))
+        prev_local = (previous or {}).get('settings_local') or {}
+        local_label, _ = labels.get(SETTINGS_LOCAL, ('sin cambios', None))
+        keys_added = list(prev_local.get('keys_added') or [])
+        if local_label == 'crear':
+            keys_added = list(SETTINGS_LOCAL_DEFAULTS.keys())
+        elif local_label == 'fusionar':
+            for key in (settings_local_added or []):
+                if key not in keys_added:
+                    keys_added.append(key)
+        settings_local = {
+            'created': bool(prev_local.get('created')) or local_label == 'crear',
+            'keys_added': keys_added,
+        }
+        s_label = labels.get(SETTINGS, ('sin cambios', None))[0]
+        settings = {
+            'created': s_label == 'crear' or bool(old.get('created')),
+            'enabled': True,
+            'keys': {**applied['keys'], **old.get('keys', {})},
+            'hook': applied['hook'],
+        }
+        if with_metrics or applied.get('metrics_hooks') or old.get('metrics_hooks'):
+            settings['metrics_hooks'] = applied.get('metrics_hooks') or old.get('metrics_hooks') or {}
     else:
-        claude_md = (previous or {}).get("claude_md")
-    prev_local = (previous or {}).get("settings_local") or {}
-    local_label, local_content = labels.get(SETTINGS_LOCAL, ("sin cambios", None))
-    keys_added = list(prev_local.get("keys_added") or [])
-    if local_label == "crear":
-        keys_added = list(SETTINGS_LOCAL_DEFAULTS.keys())
-    elif local_label == "fusionar":
-        for key in (settings_local_added or []):
-            if key not in keys_added:
-                keys_added.append(key)
-    settings_local = {
-        "created": bool(prev_local.get("created")) or local_label == "crear",
-        "keys_added": keys_added,
+        claude_md = (previous or {}).get('claude_md')
+        settings_local = (previous or {}).get('settings_local') or {'created': False, 'keys_added': []}
+        settings = old if old else {'created': False, 'enabled': False, 'keys': {}, 'hook': None}
+    record = {
+        'schema_version': 1,
+        'adapters': selected,
+        'settings': settings,
+        'settings_local': settings_local,
+        'claude_md': claude_md,
+        'with_metrics': bool(with_metrics or (previous or {}).get('with_metrics')),
     }
-    settings = {"created": labels[SETTINGS][0] == "crear" or bool(old.get("created")),
-                "enabled": True,
-                "keys": {**applied["keys"], **old.get("keys", {})},
-                "hook": applied["hook"]}
-    if with_metrics or applied.get('metrics_hooks') or old.get('metrics_hooks'):
-        settings['metrics_hooks'] = applied.get('metrics_hooks') or old.get('metrics_hooks') or {}
-    return {"schema_version": 1,
-            "settings": settings,
-            "settings_local": settings_local,
-            "claude_md": claude_md,
-            "with_metrics": bool(with_metrics or (previous or {}).get('with_metrics'))}
+    if 'agents-md' in selected:
+        a_label, a_content = labels.get(AGENTS_MD, ('sin cambios', None))
+        record['agents_md'] = _marked_md_record(a_label, a_content, agents_before, (previous or {}).get('agents_md'))
+    elif previous and 'agents_md' in previous:
+        record['agents_md'] = previous['agents_md']
+    if 'git-hooks' in selected and git_hooks_info is not None:
+        record['git_hooks'] = git_hooks_info
+    elif previous and 'git_hooks' in previous:
+        record['git_hooks'] = previous['git_hooks']
+    return record
+
+
+def _plan_generated_file(actions: list, current: Path, dst: str, expected: bytes, force: bool) -> None:
+    if not current.exists():
+        actions.append(('crear', dst, None, expected))
+    elif current.read_bytes() == expected:
+        actions.append(('sin cambios', dst, None, None))
+    else:
+        actions.append(('actualizar' if force else 'conflicto', dst, None, expected if force else None))
 
 
 def plan(source: Path, target: Path, force: bool,
-         with_metrics: bool = False) -> list[tuple[str, str, Path | None, bytes | None]]:
+         with_metrics: bool = False,
+         adapters: list[str] | None = None) -> list[tuple[str, str, Path | None, bytes | None]]:
+    selected = normalize_adapters(adapters)
+    has_claude = 'claude-code' in selected
     actions = []
     model, effort, agent_runtimes = target_agent_runtimes(target)
-    items = list(MANIFEST.items())
+    items = (list(CLAUDE_MANIFEST.items()) if has_claude else []) + list(CORE_MANIFEST.items())
     if with_metrics:
         items += list(METRICS_MANIFEST.items())
     for src, dst in items:
@@ -586,44 +725,68 @@ def plan(source: Path, target: Path, force: bool,
         else:
             actions.append(('actualizar' if force else 'conflicto', dst,
                             None if force else source / src, data if force else None))
-    claude = target / 'CLAUDE.md'
-    if not claude.exists():
-        actions.append(('crear', 'CLAUDE.md', None, registry_block(None, (target / 'AGENTS.md').is_file())))
-    elif BEGIN.encode('utf-8') in claude.read_bytes():
-        actions.append(('sin cambios', 'CLAUDE.md', None, None))
-    else:
-        actions.append(('anexar registro', 'CLAUDE.md', None, registry_block(claude.read_bytes(), False)))
-    local = target / SETTINGS_LOCAL
-    current_local = load_settings_local(local)
-    merged_local, added_local = merge_settings_local(current_local)
-    if current_local is None:
-        actions.append(("crear", SETTINGS_LOCAL, None, dump_json(merged_local)))
-    elif added_local:
-        actions.append(("fusionar", SETTINGS_LOCAL, None, dump_json(merged_local)))
-    else:
-        actions.append(("sin cambios", SETTINGS_LOCAL, None, None))
+    if has_claude:
+        claude = target / 'CLAUDE.md'
+        has_agents = (target / AGENTS_MD).is_file() or ('agents-md' in selected)
+        if not claude.exists():
+            actions.append(('crear', 'CLAUDE.md', None, registry_block(None, has_agents)))
+        elif BEGIN.encode('utf-8') in claude.read_bytes():
+            actions.append(('sin cambios', 'CLAUDE.md', None, None))
+        else:
+            actions.append(('anexar registro', 'CLAUDE.md', None, registry_block(claude.read_bytes(), False)))
+        local = target / SETTINGS_LOCAL
+        current_local = load_settings_local(local)
+        merged_local, added_local = merge_settings_local(current_local)
+        if current_local is None:
+            actions.append(('crear', SETTINGS_LOCAL, None, dump_json(merged_local)))
+        elif added_local:
+            actions.append(('fusionar', SETTINGS_LOCAL, None, dump_json(merged_local)))
+        else:
+            actions.append(('sin cambios', SETTINGS_LOCAL, None, None))
+    if 'agents-md' in selected:
+        _plan_generated_file(actions, target / AGENTS_MICROSDD, AGENTS_MICROSDD, render_agents_microsdd(), force)
+        agents_path = target / AGENTS_MD
+        if not agents_path.exists():
+            actions.append(('crear', AGENTS_MD, None, agents_registry_block(None)))
+        elif BEGIN.encode('utf-8') in agents_path.read_bytes():
+            actions.append(('sin cambios', AGENTS_MD, None, None))
+        else:
+            actions.append(('anexar registro', AGENTS_MD, None, agents_registry_block(agents_path.read_bytes())))
+    if 'git-hooks' in selected:
+        _plan_generated_file(actions, target / GIT_HOOK_PRE_COMMIT, GIT_HOOK_PRE_COMMIT,
+                             _render_pre_commit_hook(), force)
+        _plan_generated_file(actions, target / GIT_HOOK_COMMIT_MSG, GIT_HOOK_COMMIT_MSG,
+                             _render_commit_msg_hook(), force)
     return actions
 
 
 def install(source: Path, target: Path, *, uv: list[str] | None, home: Path,
-            force: bool = False, dry_run: bool = False, with_metrics: bool = False) -> int:
+            force: bool = False, dry_run: bool = False, with_metrics: bool = False,
+            adapters: list[str] | None = None) -> int:
     reconfigure = getattr(sys.stdout, 'reconfigure', None)
     if reconfigure:
         reconfigure(errors='replace')
     print(banner())
+    try:
+        selected = normalize_adapters(adapters)
+    except ValueError as err:
+        print(err)
+        return 1
+    has_claude = 'claude-code' in selected
     target = Path(target)
     error = check_target(target, Path(home))
     if error:
         print(error)
         return 1
     target = target.resolve()
-    error = check_uv(uv)
-    if error:
-        print(error)
-        return 1
-    status = subprocess.run(['git', '--no-optional-locks', '-C', str(target), 'status', '--porcelain'],
-                            capture_output=True, text=True, errors='replace')
-    if status.stdout.strip():
+    if has_claude:
+        error = check_uv(uv)
+        if error:
+            print(error)
+            return 1
+    status_proc = subprocess.run(['git', '--no-optional-locks', '-C', str(target), 'status', '--porcelain'],
+                                 capture_output=True, text=True, errors='replace')
+    if status_proc.stdout.strip():
         print('ADVERTENCIA: el árbol de trabajo tiene cambios sin confirmar; se continúa.')
     source = Path(source)
     if with_metrics:
@@ -632,11 +795,12 @@ def install(source: Path, target: Path, *, uv: list[str] | None, home: Path,
             print('ERROR: --with-metrics requiere ' + ', '.join(missing) + '; no se escribió nada.')
             return 1
     try:
-        actions = plan(source, target, force, with_metrics=with_metrics)
+        actions = plan(source, target, force, with_metrics=with_metrics, adapters=selected)
         previous = read_record(target)
     except ValueError as err:
         print(f'ERROR: {err}; no se escribió nada.')
         return 1
+    print('Adaptadores: ' + ', '.join(selected))
     print('Plan:')
     for label, dst, _, _ in actions:
         print(f'  [{label}] {dst}')
@@ -650,14 +814,21 @@ def install(source: Path, target: Path, *, uv: list[str] | None, home: Path,
     if dry_run:
         print('Simulación (--dry-run): no se escribió nada.')
         return 0
-    model, effort = target_runtime(target)
-    _, applied = merge(load_settings(target / SETTINGS) or {},
-                       json.loads(payload_with_runtime(source, SETTINGS, model, effort)),
-                       with_metrics=with_metrics)
-    _local_data = load_settings_local(target / SETTINGS_LOCAL)
-    _, local_added = merge_settings_local(_local_data)
+    if has_claude:
+        model, effort = target_runtime(target)
+        _, applied = merge(load_settings(target / SETTINGS) or {},
+                           json.loads(payload_with_runtime(source, SETTINGS, model, effort)),
+                           with_metrics=with_metrics)
+        _local_data = load_settings_local(target / SETTINGS_LOCAL)
+        _, local_added = merge_settings_local(_local_data)
+    else:
+        applied = {'keys': {}, 'hook': None, 'metrics_hooks': {}}
+        local_added = []
     claude = target / 'CLAUDE.md'
     claude_before = claude.read_bytes() if claude.is_file() else b''
+    agents_path = target / AGENTS_MD
+    agents_before = agents_path.read_bytes() if agents_path.is_file() else b''
+    exec_targets = ('.microharness/sdd.py', '.microharness/metrics.py', GIT_HOOK_PRE_COMMIT, GIT_HOOK_COMMIT_MSG)
     for label, dst, src, content in actions:
         if label == 'sin cambios':
             continue
@@ -669,13 +840,46 @@ def install(source: Path, target: Path, *, uv: list[str] | None, home: Path,
             path.write_bytes(content)
         else:
             shutil.copyfile(src, path)
-        if dst in ('.microharness/sdd.py', '.microharness/metrics.py') and os.name != 'nt':
+        if dst in exec_targets and os.name != 'nt':
             path.chmod(path.stat().st_mode | 0o111)
     if with_metrics:
         ensure_gitignore_metrics(target)
-    write_record(target, install_record(actions, previous, applied, claude_before,
-                                       settings_local_added=local_added,
-                                       with_metrics=with_metrics))
+    git_hooks_info: dict | None = None
+    if 'git-hooks' in selected:
+        prev_gh = (previous or {}).get('git_hooks') or {}
+        current_hp = _git_config_get_hooks_path(target)
+        if current_hp is None or current_hp == GIT_HOOKS_DIR:
+            _git_config_set_hooks_path(target, GIT_HOOKS_DIR)
+            git_hooks_info = {
+                'managed': True,
+                'enabled': True,
+                'previous_hooks_path': prev_gh.get('previous_hooks_path'),
+            }
+        elif force:
+            _git_config_set_hooks_path(target, GIT_HOOKS_DIR)
+            git_hooks_info = {
+                'managed': True,
+                'enabled': True,
+                'previous_hooks_path': current_hp,
+            }
+        else:
+            print(
+                f"AVISO: core.hooksPath ya apunta a '{current_hp}'; no se sobrescribió. "
+                f'Encadena {GIT_HOOK_PRE_COMMIT} y {GIT_HOOK_COMMIT_MSG} o usa --force.'
+            )
+            git_hooks_info = {
+                'managed': False,
+                'enabled': False,
+                'previous_hooks_path': current_hp,
+            }
+    write_record(target, install_record(
+        actions, previous, applied, claude_before,
+        settings_local_added=local_added,
+        with_metrics=with_metrics,
+        adapters=selected,
+        agents_before=agents_before,
+        git_hooks_info=git_hooks_info,
+    ))
     init = subprocess.run([sys.executable, '.microharness/sdd.py', 'init'], cwd=target, capture_output=True)
     if init.returncode != 0:
         print(f'ERROR: .microharness/sdd.py init falló (código {init.returncode}).')
@@ -683,16 +887,27 @@ def install(source: Path, target: Path, *, uv: list[str] | None, home: Path,
     for line in init.stdout.decode('utf-8', errors='replace').splitlines():
         if line.startswith('AVISO:'):
             print(line)
-    smoke = subprocess.run([sys.executable, '.claude/hooks/pretool.py'], cwd=target, capture_output=True,
-                           input=b'{"agent_type": "revisor", "tool_name": "Edit", "tool_input": {}}')
-    if b'deny' not in smoke.stdout or b'solo lectura' not in smoke.stdout:
-        print('ERROR: el smoke test del hook no produjo "deny" por "solo lectura"; '
-              'revisa .claude/hooks/pretool.py.')
-        return 1
-    print('Smoke test del hook: revisor + Edit -> deny (correcto).')
-    if (target / LEGACY_SETTINGS).is_file():
-        print(f'AVISO: {LEGACY_SETTINGS} es obsoleto (Claude Code no lo lee) y {SETTINGS} ya se fusionó; '
-              'bórralo o quítalo con microsdd uninstall.')
+    if has_claude:
+        smoke = subprocess.run([sys.executable, '.claude/hooks/pretool.py'], cwd=target, capture_output=True,
+                               input=b'{"agent_type": "revisor", "tool_name": "Edit", "tool_input": {}}')
+        if b'deny' not in smoke.stdout or b'solo lectura' not in smoke.stdout:
+            print('ERROR: el smoke test del hook no produjo "deny" por "solo lectura"; '
+                  'revisa .claude/hooks/pretool.py.')
+            return 1
+        print('Smoke test del hook: revisor + Edit -> deny (correcto).')
+        if (target / LEGACY_SETTINGS).is_file():
+            print(f'AVISO: {LEGACY_SETTINGS} es obsoleto (Claude Code no lo lee) y {SETTINGS} ya se fusionó; '
+                  'bórralo o quítalo con microsdd uninstall.')
+    else:
+        smoke = subprocess.run(
+            [sys.executable, '.microharness/sdd.py', 'guard', '--role', 'revisor', '--action', 'edit', '--path', 'a.py'],
+            cwd=target, capture_output=True,
+        )
+        if smoke.returncode == 0 or b'solo lectura' not in (smoke.stderr + smoke.stdout):
+            print('ERROR: el smoke test de guard no bloqueó revisor + edit por "solo lectura"; '
+                  'revisa .microharness/policy.py.')
+            return 1
+        print('Smoke test de guard: revisor + edit -> deny (correcto).')
     written_local = any(label != 'sin cambios' and dst == SETTINGS_LOCAL for label, dst, _, _ in actions)
     files = ([dst for label, dst, _, _ in actions if not (dst == SETTINGS_LOCAL and label == 'sin cambios')]
              + [f for f in INIT_FILES if (target / f).is_file()]
@@ -701,7 +916,7 @@ def install(source: Path, target: Path, *, uv: list[str] | None, home: Path,
         print(f'AVISO: {SETTINGS_LOCAL} es local (suele ignorarse en git); se incluyó en git add si se escribió.')
     print('Próximos pasos:')
     print('  git add ' + ' '.join(files))
-    print('  claude')
+    print('  claude' if has_claude else '  python .microharness/sdd.py doctor')
     return 0
 
 
@@ -717,60 +932,121 @@ def toggle(source: Path, target: Path, enable: bool) -> int:
     if record is None:
         print(f'ERROR: no existe {INSTALL_RECORD}; instala primero con microsdd install. No se escribió nada.')
         return 1
-    state = record['settings']
-    if enable:
-        model, effort = target_runtime(target)
-        payload = json.loads(payload_with_runtime(Path(source), SETTINGS, model, effort))
-        with_metrics = bool((record or {}).get('with_metrics'))
-        new, applied = merge(current or {}, payload, with_metrics=with_metrics)
-        state = {**state, 'enabled': True, 'keys': {**applied['keys'], **state.get('keys', {})},
-                 'hook': applied['hook']}
-        if applied.get('metrics_hooks'):
-            state['metrics_hooks'] = applied['metrics_hooks']
-    else:
-        new = None if current is None else unmerge(current, state)
-        state = {**state, 'enabled': False, 'keys': {}, 'hook': None}
-    if new is not None and new != current:
-        write_settings(path, new)
-    write_record(target, {**record, 'settings': state})
+    installed_adapters = record.get('adapters') or [DEFAULT_ADAPTER]
+    has_claude = 'claude-code' in installed_adapters
+    state = dict(record['settings'])
+    if has_claude:
+        if enable:
+            model, effort = target_runtime(target)
+            payload = json.loads(payload_with_runtime(Path(source), SETTINGS, model, effort))
+            with_metrics = bool((record or {}).get('with_metrics'))
+            new, applied = merge(current or {}, payload, with_metrics=with_metrics)
+            state = {**state, 'enabled': True, 'keys': {**applied['keys'], **state.get('keys', {})},
+                     'hook': applied['hook']}
+            if applied.get('metrics_hooks'):
+                state['metrics_hooks'] = applied['metrics_hooks']
+        else:
+            new = None if current is None else unmerge(current, state)
+            state = {**state, 'enabled': False, 'keys': {}, 'hook': None}
+        if new is not None and new != current:
+            write_settings(path, new)
+    updated_record = {**record, 'settings': state}
+    gh_info = dict(record.get('git_hooks') or {})
+    if 'git-hooks' in installed_adapters and gh_info.get('managed'):
+        prev_hp = gh_info.get('previous_hooks_path')
+        if enable:
+            _git_config_set_hooks_path(target, GIT_HOOKS_DIR)
+            gh_info['enabled'] = True
+        else:
+            if prev_hp:
+                _git_config_set_hooks_path(target, prev_hp)
+            elif _git_config_get_hooks_path(target) == GIT_HOOKS_DIR:
+                _git_config_unset_hooks_path(target)
+            gh_info['enabled'] = False
+        updated_record['git_hooks'] = gh_info
+    write_record(target, updated_record)
     word = 'activado' if enable else 'desactivado'
-    print(f'MicroSDD {word} en {SETTINGS}; reinicia la sesión de Claude Code.')
+    if has_claude:
+        print(f'MicroSDD {word} en {SETTINGS}; reinicia la sesión de Claude Code.')
+    else:
+        print(f'MicroSDD {word} (adaptadores: {", ".join(installed_adapters)}).')
     return 0
 
 
 def status(source: Path, target: Path) -> int:
+    target = Path(target)
     try:
-        current = load_settings(Path(target) / SETTINGS) or {}
+        current = load_settings(target / SETTINGS) or {}
     except ValueError as err:
         print(f'ERROR: {err}.')
         return 1
-    entry = json.loads((Path(source) / SETTINGS).read_bytes())['hooks']['PreToolUse'][0]
-    agent = current.get('agent') == 'lider'
-    hook = entry in current.get('hooks', {}).get('PreToolUse', [])
-    print('estado: ' + ('activo' if agent and hook else 'parcial' if agent or hook else 'inactivo'))
-    for key in MERGE_KEYS:
-        print(f'{key}: {json.dumps(current.get(key), ensure_ascii=False)}')
-    print('hook PreToolUse: ' + ('presente' if hook else 'ausente'))
+    record: dict | None = None
+    try:
+        record = read_record(target)
+    except ValueError:
+        record = None
+    installed_adapters = (record.get('adapters') if record else None) or []
+    has_agents_md = (target / AGENTS_MICROSDD).is_file()
+    has_git_hooks = (target / GIT_HOOK_PRE_COMMIT).is_file()
+    claude_mode = ('claude-code' in installed_adapters) or not (has_agents_md or has_git_hooks or installed_adapters)
+    if claude_mode:
+        entry = json.loads((Path(source) / SETTINGS).read_bytes())['hooks']['PreToolUse'][0]
+        agent = current.get('agent') == 'lider'
+        hook = entry in current.get('hooks', {}).get('PreToolUse', [])
+        print('estado: ' + ('activo' if agent and hook else 'parcial' if agent or hook else 'inactivo'))
+        for key in MERGE_KEYS:
+            print(f'{key}: {json.dumps(current.get(key), ensure_ascii=False)}')
+        print('hook PreToolUse: ' + ('presente' if hook else 'ausente'))
+    else:
+        agents_ok = (not ('agents-md' in installed_adapters or has_agents_md)) or (
+            has_agents_md and (target / AGENTS_MD).is_file()
+            and BEGIN.encode('utf-8') in (target / AGENTS_MD).read_bytes()
+        )
+        hooks_path = _git_config_get_hooks_path(target) if (target / '.git').exists() else None
+        gh_ok = (not ('git-hooks' in installed_adapters or has_git_hooks)) or (
+            has_git_hooks and (target / GIT_HOOK_COMMIT_MSG).is_file() and hooks_path == GIT_HOOKS_DIR
+        )
+        all_ok = agents_ok and gh_ok
+        any_ok = (has_agents_md if ('agents-md' in installed_adapters or has_agents_md) else False) or (
+            has_git_hooks if ('git-hooks' in installed_adapters or has_git_hooks) else False
+        )
+        print('estado: ' + ('activo' if all_ok else 'parcial' if any_ok else 'inactivo'))
+    if installed_adapters and installed_adapters != [DEFAULT_ADAPTER]:
+        print('adapters: ' + ', '.join(installed_adapters))
+        if 'agents-md' in installed_adapters or has_agents_md:
+            am_ok = has_agents_md and (target / AGENTS_MD).is_file() and (
+                BEGIN.encode('utf-8') in (target / AGENTS_MD).read_bytes()
+            )
+            print('agents-md: ' + ('activo' if am_ok else 'parcial' if has_agents_md else 'inactivo'))
+        if 'git-hooks' in installed_adapters or has_git_hooks:
+            hooks_path = _git_config_get_hooks_path(target) if (target / '.git').exists() else None
+            gh_state = (
+                'activo' if (has_git_hooks and (target / GIT_HOOK_COMMIT_MSG).is_file()
+                             and hooks_path == GIT_HOOKS_DIR)
+                else 'parcial' if has_git_hooks
+                else 'inactivo'
+            )
+            print(f'git-hooks: {gh_state} (core.hooksPath={hooks_path or "unset"})')
     return 0
 
 
-def restore_claude_md(target: Path, info: dict | None) -> None:
-    path = target / 'CLAUDE.md'
+def restore_marked_md(target: Path, rel: str, info: dict | None) -> None:
+    path = target / rel
     if not path.is_file():
         return
     data = path.read_bytes()
     text = (info or {}).get('text', '').encode('utf-8')
     if info and info.get('mode') == 'created' and data == text:
         path.unlink()
-        print('  [eliminar] CLAUDE.md')
+        print(f'  [eliminar] {rel}')
     elif text and data.endswith(text):
         path.write_bytes(data[:-len(text)])
-        print('  [restaurar] CLAUDE.md')
+        print(f'  [restaurar] {rel}')
     elif BEGIN.encode('utf-8') in data:
         start = data.index(BEGIN.encode('utf-8'))
         end = data.find(END.encode('utf-8'), start)
         if end < 0:
-            print(f'AVISO: CLAUDE.md tiene {BEGIN} sin {END}; no se modificó.')
+            print(f'AVISO: {rel} tiene {BEGIN} sin {END}; no se modificó.')
             return
         rest = data[end + len(END):]
         for eol in (b'\r\n', b'\n'):
@@ -778,7 +1054,11 @@ def restore_claude_md(target: Path, info: dict | None) -> None:
                 rest = rest[len(eol):]
                 break
         path.write_bytes(data[:start] + rest)
-        print('AVISO: CLAUDE.md cambió tras la instalación; solo se quitó el bloque de registro. Revísalo.')
+        print(f'AVISO: {rel} cambió tras la instalación; solo se quitó el bloque de registro. Revísalo.')
+
+
+def restore_claude_md(target: Path, info: dict | None) -> None:
+    restore_marked_md(target, 'CLAUDE.md', info)
 
 
 def uninstall(source: Path, target: Path, force: bool = False) -> int:
@@ -797,8 +1077,11 @@ def uninstall(source: Path, target: Path, force: bool = False) -> int:
         u_model, u_effort, u_agents = target_agent_runtimes(target)
     except ValueError:
         u_model, u_effort, u_agents = DEFAULT_MODEL, DEFAULT_EFFORT, None
+    installed_adapters = record.get('adapters') or [DEFAULT_ADAPTER]
+    has_claude = ('claude-code' in installed_adapters) or bool((record.get('settings') or {}).get('hook'))
+    items = (list(CLAUDE_MANIFEST.items()) if has_claude else []) + list(CORE_MANIFEST.items())
     own, conflicts = [], []
-    for src, dst in MANIFEST.items():
+    for src, dst in items:
         path = target / dst
         if dst == SETTINGS or not path.is_file():
             continue
@@ -809,6 +1092,19 @@ def uninstall(source: Path, target: Path, force: bool = False) -> int:
         cur_bytes = path.read_bytes()
         if cur_bytes not in (raw_bytes, aligned_bytes):
             conflicts.append(dst)
+    generated_checks: list[tuple[str, bytes]] = []
+    if 'agents-md' in installed_adapters or (target / AGENTS_MICROSDD).is_file():
+        generated_checks.append((AGENTS_MICROSDD, render_agents_microsdd()))
+    if 'git-hooks' in installed_adapters or (target / GIT_HOOK_PRE_COMMIT).is_file():
+        generated_checks.append((GIT_HOOK_PRE_COMMIT, _render_pre_commit_hook()))
+        generated_checks.append((GIT_HOOK_COMMIT_MSG, _render_commit_msg_hook()))
+    for dst, expected in generated_checks:
+        path = target / dst
+        if not path.is_file():
+            continue
+        own.append((dst, path))
+        if path.read_bytes() != expected:
+            conflicts.append(dst)
     for dst in conflicts:
         print(f'  [conflicto] {dst}')
     if conflicts and not force:
@@ -816,7 +1112,7 @@ def uninstall(source: Path, target: Path, force: bool = False) -> int:
               'Usa --force para eliminarlos igualmente.')
         return 1
     state = record['settings']
-    if current is not None:
+    if has_claude and current is not None:
         new = unmerge(current, state) if state.get('enabled') else current
         if state.get('created') and not new:
             settings.unlink()
@@ -827,34 +1123,50 @@ def uninstall(source: Path, target: Path, force: bool = False) -> int:
     for dst, path in own:
         path.unlink()
         print(f'  [eliminar] {dst}')
+    hooks_dir = target / GIT_HOOKS_DIR
+    if hooks_dir.is_dir():
+        try:
+            hooks_dir.rmdir()
+        except OSError:
+            pass
     if record.get('with_metrics'):
         for dst in METRICS_MANIFEST.values():
             path = target / dst
             if path.is_file():
                 path.unlink()
                 print(f'  [eliminar] {dst}')
-    legacy = target / LEGACY_SETTINGS
-    if legacy.is_file():
-        legacy.unlink()
-        print(f'  [eliminar] {LEGACY_SETTINGS}')
-    local_info = record.get('settings_local') or {}
-    local_path = target / SETTINGS_LOCAL
-    if local_path.is_file() and local_info:
-        try:
-            before = load_settings_local(local_path) or {}
-        except ValueError:
-            before = None
-        if before is not None:
-            after = dict(before)
-            for key in local_info.get('keys_added', []):
-                after.pop(key, None)
-            if not after and local_info.get('created'):
-                local_path.unlink()
-                print(f'  [eliminar] {SETTINGS_LOCAL}')
-            elif after != before:
-                local_path.write_bytes(dump_json(after))
-                print(f'  [restaurar] {SETTINGS_LOCAL}')
-    restore_claude_md(target, record.get('claude_md'))
+    if has_claude:
+        legacy = target / LEGACY_SETTINGS
+        if legacy.is_file():
+            legacy.unlink()
+            print(f'  [eliminar] {LEGACY_SETTINGS}')
+        local_info = record.get('settings_local') or {}
+        local_path = target / SETTINGS_LOCAL
+        if local_path.is_file() and local_info:
+            try:
+                before = load_settings_local(local_path) or {}
+            except ValueError:
+                before = None
+            if before is not None:
+                after = dict(before)
+                for key in local_info.get('keys_added', []):
+                    after.pop(key, None)
+                if not after and local_info.get('created'):
+                    local_path.unlink()
+                    print(f'  [eliminar] {SETTINGS_LOCAL}')
+                elif after != before:
+                    local_path.write_bytes(dump_json(after))
+                    print(f'  [restaurar] {SETTINGS_LOCAL}')
+        restore_claude_md(target, record.get('claude_md'))
+    if 'agents-md' in installed_adapters or record.get('agents_md'):
+        restore_marked_md(target, AGENTS_MD, record.get('agents_md'))
+    gh_info = record.get('git_hooks') or {}
+    if gh_info.get('managed'):
+        prev_hp = gh_info.get('previous_hooks_path')
+        if prev_hp:
+            _git_config_set_hooks_path(target, prev_hp)
+        elif _git_config_get_hooks_path(target) == GIT_HOOKS_DIR:
+            _git_config_unset_hooks_path(target)
     (target / INSTALL_RECORD).unlink()
     print(f'  [eliminar] {INSTALL_RECORD}')
     print('MicroSDD desinstalado; se conservan docs/, spec/ y .microharness/memory.json. Revisa git status.')
@@ -862,9 +1174,11 @@ def uninstall(source: Path, target: Path, force: bool = False) -> int:
 
 
 def human_gate(command: str) -> str | None:
-    if 'CLAUDECODE' in os.environ or sys.stdin is None or not sys.stdin.isatty():
+    detected_env = detect_agent_env()
+    if detected_env is not None or sys.stdin is None or not sys.stdin.isatty():
+        env_detail = f' ({detected_env} definido)' if detected_env else ' (CLAUDECODE definido o stdin sin TTY)'
         return (f'ERROR: microsdd {command} solo lo ejecuta el humano en una terminal interactiva, fuera de '
-                'Claude Code (CLAUDECODE definido o stdin sin TTY); no se escribió nada.')
+                f'Claude Code o sesión de agente{env_detail}; no se escribió nada.')
     return None
 
 
@@ -878,6 +1192,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument('--force', action='store_true', help='Sobrescribe solo archivos propios del arnés.')
     cmd.add_argument('--with-metrics', action='store_true',
                      help='Instala metrics.py, pricing.json y hooks SubagentStop/SessionEnd (async).')
+    cmd.add_argument('--adapter', action='append', dest='adapters',
+                     help='Adaptador(es): claude-code (defecto), agents-md, git-hooks o all.')
     cmd = sub.add_parser('uninstall', help=f'Quita MicroSDD según {INSTALL_RECORD} (solo el humano).')
     cmd.add_argument('--target', default='.', help=target_help)
     cmd.add_argument('--force', action='store_true', help='Elimina también archivos propios modificados.')
@@ -895,7 +1211,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == 'install':
         return install(PAYLOAD, Path(args.target), uv=None, home=Path.home(),
-                       force=args.force, dry_run=args.dry_run, with_metrics=args.with_metrics)
+                       force=args.force, dry_run=args.dry_run, with_metrics=args.with_metrics,
+                       adapters=args.adapters)
     if args.command == 'worktree':
         if args.worktree_command != 'sync':
             parser.error('subcomando worktree no reconocido')

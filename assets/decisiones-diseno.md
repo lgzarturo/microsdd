@@ -138,3 +138,38 @@ Ninguna fuente se reproduce aquí; la redacción es propia y las citas se limita
 - **Motivo:** permitir evolucionar skills propias o del arnés con *progressive disclosure* sin errores silenciosos de frontmatter, enlaces rotos ni incompatibilidades con el hook fail-closed.
 - **Evidencia:** `skill_validation_errors`, `discover_skills` y `cmd_doctor` en `.microharness/sdd.py`; `.claude/skills/sdd/SKILL.md`; `.claude/skills/sdd-security/SKILL.md`; `.claude/agents/revisor.md`; `assets/guia-skills-y-flujo.md`; `tests/test_skills_and_models.py`.
 - **Fuente:** [CLAUDE CODE] (skills, sub-agents); [PROYECTO].
+
+### D-18 · Rendimiento local y reutilización de verificación al cierre
+
+- **Decisión:** centralizar catálogo/frontmatter en `.microharness/runtime_meta.py`, indexar un único snapshot Git por validación (`_GitSnapshot` + caché `stat` en `.microharness/rdd_runtime.json`), paralelar comandos independientes y reutilizar el recibo `verification` en `approve close` cuando el `code_fingerprint` coincide dentro de `verification_ttl_s` (default `900`), con bandera estricta `reverify_on_close: true` o `--force-run`.
+- **Motivo:** eliminar subprocesos Git y lecturas repetidas en `check`, `approve` y cada edición vigilada, evitando dobles corridas de pruebas cuando el código revisado no cambió.
+- **Evidencia:** `.microharness/runtime_meta.py`, `_GitSnapshot`, `record_verification`, `approve` y `config()` en `.microharness/sdd.py`; `changed_file_keys_vs_receipt` (`stat_cache`) en `.microharness/policy.py`; `tests/test_phase1_performance.py`.
+- **Fuente:** [PROYECTO].
+
+### D-19 · Compuerta clarificadora y entorno determinista de pruebas
+
+- **Decisión:** bloquear `check` y `approve spec` en tareas no terminadas si existen dudas abiertas bloqueantes en `requirements.open_questions` o marcadores `[DUDA]`/`[SUPUESTO SIN CONFIRMAR]`/`[POR CLARIFICAR]`/`[TBD]` en la spec, y fijar `PYTHONHASHSEED=0`, `TZ=UTC` y `NO_COLOR=1` en `check --run` cuando `deterministic_env: true` (default).
+- **Motivo:** impedir implementaciones basadas en supuestos no confirmados y estabilizar salidas de pruebas y parsers ante orden de hashing, zona horaria o secuencias ANSI.
+- **Evidencia:** `open_questions_errors`, `_build_run_env` y `_validate_static` en `.microharness/sdd.py`; `.claude/agents/lider.md` punto 3; `.claude/agents/autor.md` punto 1; `tests/test_phase2_clarify_determinism.py`.
+- **Fuente:** [PROYECTO].
+
+### D-20 · Validación estática multi-stack e higiene determinista del diff
+
+- **Decisión:** incorporar `.microharness/validation.py` con parsers de pruebas multi-stack (`unittest`, `pytest`, `bun`, `vitest`, `jest`, `node --test`, `cargo`, `go`, `maven`, `gradle`, `phpunit`, `pest`, `rspec`, `dotnet`), puerta opcional `validation.checks` (`lint`/`format`/`typecheck`/`security`/`custom` bajo lista blanca `QUALITY_COMMANDS`), higiene determinista del diff (`diff_hygiene`: conflictos de merge, secretos de alta confianza y bytes NUL), `max_lines` genérico y conteo heurístico de aserciones no Python.
+- **Motivo:** extender garantías deterministas fuera del ecosistema Python sin introducir dependencias externas ni inflar `sdd.py`.
+- **Evidencia:** `.microharness/validation.py`, `validate` y `seal` en `.microharness/sdd.py`; `tests/test_phase3_validation.py`.
+- **Fuente:** [PROYECTO].
+
+### D-21 · Detección de stack/estilo y generación no invasiva de linters
+
+- **Decisión:** añadir `.microharness/project_detect.py` junto a `sdd.py detect`, `init --detect` y `lint init [--dry-run|--apply]` para inferir stacks, linters existentes, herramientas disponibles y estilo real, prellenar comandos en `sdd.py new` y generar `.editorconfig` + configs calibradas sin sobrescribir ni instalar paquetes automáticamente.
+- **Motivo:** adaptar el arnés desde el primer minuto al lenguaje y estilo real del repositorio destino manteniendo idempotencia y control humano en `--apply`.
+- **Evidencia:** `.microharness/project_detect.py`, `cmd_detect`, `cmd_lint_init` y `_profile_defaults_for_new` en `.microharness/sdd.py`; `tests/test_phase4_detect_lint.py`.
+- **Fuente:** [PROYECTO].
+
+### D-22 · Arnés agnóstico al agente con evolución retrocompatible
+
+- **Decisión:** extraer las reglas de control a `.microharness/policy.py` (dejando `.claude/hooks/pretool.py` como adaptador fino Claude Code), exponer `sdd.py guard` (acción puntual y `--diff --staged`), generalizar la detección de sesión de agente en `runtime_meta.py:detect_agent_env()` y soportar `--adapter claude-code|agents-md|git-hooks|all` en `src/microsdd/installer.py` con `claude-code` como valor predeterminado.
+- **Motivo:** permitir que cualquier agente compatible con `AGENTS.md`/CLI o cualquier repositorio con Git Hooks aproveche el arnés completo sin romper instalaciones ni pruebas existentes de Claude Code.
+- **Evidencia:** `.microharness/policy.py`, `.claude/hooks/pretool.py`, `cmd_guard` y `detect_installed_adapters` en `.microharness/sdd.py`, `normalize_adapters` y adaptadores en `src/microsdd/installer.py`, `tests/test_phase5_agnostic_harness.py`.
+- **Fuente:** [PROYECTO].
