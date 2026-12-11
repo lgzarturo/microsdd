@@ -46,6 +46,7 @@ MANIFEST = {
     '.microharness/sdd.py': '.microharness/sdd.py',
     '.microharness/paths.py': '.microharness/paths.py',
     '.microharness/runtime_meta.py': '.microharness/runtime_meta.py',
+    '.microharness/validation.py': '.microharness/validation.py',
     '.microharness/python.sh': '.microharness/python.sh',
     '.microharness/python.ps1': '.microharness/python.ps1',
     '.microharness/python.cmd': '.microharness/python.cmd',

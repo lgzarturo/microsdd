@@ -32,6 +32,7 @@ packages = ["src/microsdd"]
 ".microharness/sdd.py" = "microsdd/payload/.microharness/sdd.py"
 ".microharness/paths.py" = "microsdd/payload/.microharness/paths.py"
 ".microharness/runtime_meta.py" = "microsdd/payload/.microharness/runtime_meta.py"
+".microharness/validation.py" = "microsdd/payload/.microharness/validation.py"
 ".microharness/python.sh" = "microsdd/payload/.microharness/python.sh"
 ".microharness/python.ps1" = "microsdd/payload/.microharness/python.ps1"
 ".microharness/python.cmd" = "microsdd/payload/.microharness/python.cmd"
@@ -55,6 +56,7 @@ include = [
   ".microharness/sdd.py",
   ".microharness/paths.py",
   ".microharness/runtime_meta.py",
+  ".microharness/validation.py",
   ".microharness/python.sh",
   ".microharness/python.ps1",
   ".microharness/python.cmd",

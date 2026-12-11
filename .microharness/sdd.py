@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import contextlib
 import hashlib
 import importlib.util
@@ -207,14 +208,48 @@ CORRECTION_ROUTES = (
      'clarificar con el humano y registrar answer en spec.json + note --decision'),
     ('dudas o supuestos sin resolver', 'estatico', 'open_questions_errors',
      'clarificar con el humano y eliminar marcadores de duda'),
+    ('Higiene diff', 'estatico', 'diff_hygiene_errors',
+     'resolver conflictos/secretos/binarios antes de check'),
+    ('Comando de validación fuera de la lista blanca', 'estatico', 'validation_config_errors',
+     'allow-test-command o usar prefijo admitido'),
 )
+
+
+def _inline_validation_fallback():
+    """Fallback mínimo si sdd.py se ejecuta aislado sin validation.py hermano."""
+    return type('validation_fallback', (), {
+        'QUALITY_COMMANDS': (),
+        'EXTRA_TEST_COMMANDS': (),
+        'FITNESS_GENERIC_EXTS': (),
+        'parse_extra_test_counts': staticmethod(lambda _out: []),
+        'validation_config_errors': staticmethod(lambda _s, _a, _fn: []),
+        'diff_hygiene_errors': staticmethod(lambda _r, _c, _p, _fn: []),
+        'measure_generic_lines': staticmethod(lambda _d: 0),
+        'count_assertions_non_python': staticmethod(lambda _t, _r: None),
+    })()
+
+
+def _load_validation_mod():
+    path = Path(__file__).resolve().parent / 'validation.py'
+    if not path.is_file():
+        return _inline_validation_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_validation', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_val = _load_validation_mod()
+
 # Lista blanca de prefijos de argv para testing.commands y mutation.command (comparación exacta de tokens).
 TEST_COMMANDS = (
     ('python', '-m', 'unittest'), ('python3', '-m', 'unittest'), ('python', '-m', 'pytest'),
     ('python3', '-m', 'pytest'), ('pytest',), ('npm', 'test'), ('pnpm', 'test'), ('yarn', 'test'),
     ('bun', 'test'), ('go', 'test'), ('cargo', 'test'), ('mvn', 'test'), ('./mvnw', 'test'),
     ('gradle', 'test'), ('./gradlew', 'test'), ('mutmut', 'run'),
-)
+) + tuple(_val.EXTRA_TEST_COMMANDS)
 # Campos vigilados de cada tarea abierta en HEAD y tipos de evento nuevo que justifican su cambio.
 INTEGRITY_FIELDS = (
     (('approvals', 'spec'), ('aprobación_spec',)),
@@ -230,7 +265,10 @@ INTEGRITY_FIELDS = (
     (('receipt',), ('aprobación_spec',)),
 )
 FITNESS_DEFAULTS = {'max_params': 4, 'max_complexity': 10, 'max_lines': 250}
-FITNESS_TEST_PATTERNS = ('**/test_*.py', '**/*_test.py', '**/conftest.py', 'tests/**')
+FITNESS_TEST_PATTERNS = (
+    '**/test_*.py', '**/*_test.py', '**/conftest.py', 'tests/**',
+    '**/*.test.*', '**/*.spec.*', '**/*_test.go', '**/*Test.kt', '**/*Test.java', '**/*Test.php',
+)
 FITNESS_MEASURE_LIMITS = {'líneas': 'max_lines', 'parámetros': 'max_params', 'complejidad': 'max_complexity'}
 # Nodos que suman 1 a la complejidad; por nombre porque ast.match_case no existe antes de Python 3.10.
 FITNESS_BRANCH_NODES = ('If', 'IfExp', 'For', 'AsyncFor', 'While', 'ExceptHandler', 'match_case')
@@ -1234,6 +1272,7 @@ def tests_ran(output: str) -> int | None:
     go = len(GO_OK_RE.findall(output))
     if go:
         counts.append(go)
+    counts.extend(_val.parse_extra_test_counts(output))
     return max(counts) if counts else None
 
 
@@ -1917,6 +1956,17 @@ def _fitness_rows(data: bytes) -> list[tuple[int, str, str, int]]:
     return rows
 
 
+def _fitness_is_target(relative: str) -> bool:
+    low = relative.lower()
+    return low.endswith('.py') or Path(low).suffix in _val.FITNESS_GENERIC_EXTS
+
+
+def _fitness_rows_for(relative: str, data: bytes) -> list[tuple[int, str, str, int]]:
+    if relative.lower().endswith('.py'):
+        return _fitness_rows(data)
+    return [(1, '<archivo>', 'líneas', _val.measure_generic_lines(data))]
+
+
 def _fitness_base(relative: str) -> dict[tuple[str, str], int]:
     """Mayor valor en HEAD por (función, medida); vacío si no hay versión analizable."""
     snap = _current_git_snapshot()
@@ -1930,7 +1980,7 @@ def _fitness_base(relative: str) -> dict[tuple[str, str], int]:
             return {}
         head_bytes = show.stdout
     try:
-        rows = _fitness_rows(head_bytes)
+        rows = _fitness_rows_for(relative, head_bytes)
     except FITNESS_ANALYSIS_ERRORS:
         return {}
     base: dict[tuple[str, str], int] = {}
@@ -1941,7 +1991,7 @@ def _fitness_base(relative: str) -> dict[tuple[str, str], int]:
 
 def _fitness_file_errors(relative: str, limits: dict) -> list[str]:
     try:
-        rows = _fitness_rows((ROOT / relative).read_bytes())
+        rows = _fitness_rows_for(relative, (ROOT / relative).read_bytes())
     except FITNESS_ANALYSIS_ERRORS as err:
         return [f'Fitness: {relative}: no se pudo analizar: {err}']
     base = _fitness_base(relative)
@@ -1970,7 +2020,7 @@ def fitness_errors(spec: dict) -> list[str]:
         return [str(err)]
     candidates = [
         relative for relative in changed
-        if (relative.lower().endswith('.py') and path_allowed(relative, patterns)
+        if (_fitness_is_target(relative) and path_allowed(relative, patterns)
             and (ROOT / relative).is_file() and relative not in protected
             and not path_allowed(relative, test_patterns))
     ]
@@ -2121,6 +2171,8 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
             errors.append(f'Comando de mutación fuera de la lista blanca: {mutation["command"]}')
         if 'fitness' in testing:
             errors.extend(fitness_config_errors(testing['fitness']))
+        allowed_quality = list(_val.QUALITY_COMMANDS) + allowed[len(TEST_COMMANDS):]
+        errors.extend(_val.validation_config_errors(s, allowed_quality, command_allowed))
     min_tests = testing.get('min_tests', 1)
     if type(min_tests) is not int or min_tests < 1:
         errors.append('testing.min_tests debe ser un entero mayor o igual a 1')
@@ -2155,6 +2207,9 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
                 continue
             if not path_allowed(filename, patterns):
                 errors.append(f'Archivo modificado fuera de scope: {filename}')
+        val_cfg = s.get('validation') if isinstance(s.get('validation'), dict) else {}
+        if s.get('state') != 'terminado' and val_cfg.get('diff_hygiene', True) is True:
+            errors.extend(_val.diff_hygiene_errors(ROOT, changed, patterns, path_allowed))
     if scope and patterns and s.get('state') != 'terminado':
         errors.extend(fitness_errors(s))
     errors.extend(docs_placeholder_errors())
@@ -2166,11 +2221,75 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
     return errors, testing, s, cfg
 
 
+def _exec_quality_check(item: tuple[list[str], bool, dict[str, str] | None]):
+    cmd, is_gofmt_l, run_env = item
+    try:
+        outcome = subprocess.run(cmd, cwd=ROOT, env=run_env, check=False, timeout=300, capture_output=True)
+        return cmd, is_gofmt_l, outcome, None
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return cmd, is_gofmt_l, None, err
+
+
+def _run_validation_checks(spec: dict, run_env: dict[str, str] | None) -> list[str]:
+    val_cfg = spec.get('validation')
+    checks = val_cfg.get('checks') if isinstance(val_cfg, dict) else None
+    if not isinstance(checks, list) or not checks:
+        return []
+    patterns = spec.get('scope', {}).get('allowed_paths', [])
+    needs_changed = any(chk.get('scope_mode', 'project') == 'changed' for chk in checks)
+    changed: list[str] = []
+    if needs_changed:
+        try:
+            changed = diff_files()
+        except RuntimeError as err:
+            return [str(err)]
+    ready: list[tuple[list[str], bool, dict[str, str] | None]] = []
+    for chk in checks:
+        cmd = list(chk['command'])
+        if chk.get('scope_mode', 'project') == 'changed':
+            exts = {e.lower() for e in chk['extensions']} if 'extensions' in chk else None
+            targets = [
+                rel for rel in changed
+                if path_allowed(rel, patterns) and (ROOT / rel).is_file()
+                and (exts is None or Path(rel).suffix.lower() in exts)
+            ]
+            if not targets:
+                print('OMITIDO (sin archivos modificados):', ' '.join(cmd), flush=True)
+                continue
+            cmd.extend(targets)
+        is_gofmt_l = len(cmd) >= 2 and cmd[0] == 'gofmt' and cmd[1] == '-l'
+        if cmd[0] in ('python', 'python3'):
+            cmd = [sys.executable, *cmd[1:]]
+        ready.append((cmd, is_gofmt_l, run_env))
+    if not ready:
+        return []
+    if len(ready) >= 2:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(ready))) as pool:
+            results = list(pool.map(_exec_quality_check, ready))
+    else:
+        results = [_exec_quality_check(ready[0])]
+    errors: list[str] = []
+    for cmd, is_gofmt_l, outcome, err in results:
+        print('EJECUTANDO:', ' '.join(cmd), flush=True)
+        if err is not None:
+            errors.append(f'No se pudo ejecutar {cmd}: {err}')
+            continue
+        assert outcome is not None
+        echo(outcome.stdout, sys.stdout)
+        echo(outcome.stderr, sys.stderr)
+        if outcome.returncode:
+            errors.append(f'Comando de validación falló ({outcome.returncode}): {cmd}')
+        elif is_gofmt_l and outcome.stdout.strip():
+            errors.append(f'Comando falló (gofmt -l detectó archivos sin formatear): {cmd}')
+    return errors
+
+
 def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
     with git_snapshot_scope():
         errors, testing, s, cfg = _validate_static(slug, scope=scope)
     if run and not errors:
         run_env = _build_run_env(cfg)
+        errors.extend(_run_validation_checks(s, run_env))
         mutation = testing.get('mutation', {})
         min_tests = testing.get('min_tests', 1)
         commands = [(c, True) for c in testing['commands']]
@@ -2661,6 +2780,10 @@ def seal(slug: str, by: str, evidence: str) -> None:
         hashes[relative] = hash_file(target)
         if relative.lower().endswith('.py'):
             counts[relative] = count_assertions(target, relative)
+        else:
+            non_py_count = _val.count_assertions_non_python(target, relative)
+            if non_py_count is not None:
+                counts[relative] = non_py_count
     task = memory['tasks'][slug]
     reductions = assertion_reductions(task.get('sealed_assertions', {}), counts, hashes)
     note_id = note_ref_id(evidence)

@@ -23,6 +23,8 @@ MicroSDD es un micro arnés SDD (*Spec-Driven Development*) por proyecto para Cl
 | `docs/` sin placeholder | estatico | `docs_placeholder_errors` |
 | Bloqueo de dudas abiertas y marcadores de ambigüedad en specs | estatico | `open_questions_errors` / `_validate_static` |
 | Entorno determinista configurable en `check --run` (`PYTHONHASHSEED`, `TZ`, `NO_COLOR`) | verificacion | `_build_run_env` / `validate` |
+| Puerta de calidad estática multi-stack (`validation.checks`, sin `min_tests`) | verificacion | `_run_validation_checks` / `validation.py` |
+| Higiene determinista del diff (conflictos, secretos, NUL bytes) | estatico | `diff_hygiene_errors` |
 | Alineación de `config.json` (base y `agents`) con settings y agentes | estatico | `runtime_alignment_errors` |
 | Contrato y compatibilidad fail-closed de `.claude/skills/*/SKILL.md` | estatico | `skill_validation_errors` |
 | Diagnóstico integral de solo lectura (runtime, skills, docs, memoria) | verificacion | `cmd_doctor` |
