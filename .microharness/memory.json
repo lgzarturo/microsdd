@@ -6,11 +6,105 @@
         "at": "2026-11-29T06:13:02+00:00",
         "fact": "Release 1.8.0 publicado: tag v1.8.0 sobre 2d7b2c6; https://github.com/lgzarturo/microsdd/releases/tag/v1.8.0",
         "evidence": "gh release create v1.8.0 ejecutado 2026-11-29"
+      },
+      {
+        "at": "2026-12-11T07:27:11+00:00",
+        "fact": "Humano aprueba release 1.9.0",
+        "evidence": "listo etiqueta la version a la 1.9.0, realiza el push con las etiquetas, y crea el release de la version",
+        "id": "n1",
+        "for_task": "release-v1-9-0",
+        "for_phase": "spec",
+        "used_at": "2026-12-11T07:27:19+00:00"
       }
     ],
     "decisions": [],
     "progress": [],
     "discoveries": []
   },
-  "tasks": {}
+  "tasks": {
+    "release-v1-9-0": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n1",
+          "at": "2026-12-11T07:27:19+00:00",
+          "fingerprint": "baeb65300997e3bf05633ca666d9ccf3bb64c31989357e3bb63a8240d914d3fc"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Release v1.9.0 verificado y listo para etiquetar",
+          "at": "2026-12-11T07:30:19+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/release-v1-9-0/testigo.md",
+        "sha256": "a494e31dcc66286f56eb2b21948cb9ac4e47540bd11a97d840fad03b784712ab",
+        "at": "2026-12-11T07:30:19+00:00"
+      },
+      "sealed_tests": {},
+      "review": "APROBADO",
+      "review_fingerprint": "13f7c77e59819e4f54e607151daffc33d0088fb93e8238470e083052b6001403",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-11T07:27:19+00:00",
+        "allowed_paths": [
+          "CHANGELOG.md",
+          "pyproject.toml",
+          "uv.lock",
+          ".microharness/sdd.py",
+          ".microharness/metrics.py",
+          "assets/proceso-versionado.md",
+          "docs/AGENT.md",
+          "tests/test_model_profiles.py",
+          "tests/test_sdd.py"
+        ],
+        "files": {
+          ".microharness/metrics.py": "5218afc50ba38cf88516a87f2ecc2ef004ece20093a5ffc799e3252915349b09",
+          ".microharness/sdd.py": "b37a60c8d33e1b70bb36345ef06a868a4a83433e0509b58a2dfa36a5aaebcd07",
+          "CHANGELOG.md": "1cee37c2d28643fdecef1795f9797301153e626f7f276f23c309551bc1bf72a9",
+          "assets/proceso-versionado.md": "b7e98abe589362ee22031662733cbf7c4b94cc7f83bca76314b18a8703843c87",
+          "docs/AGENT.md": "4599f202f415818b8f6b50b688df7b5146ef3ec6da88f3083c3233b64a107400",
+          "pyproject.toml": "1be7a49d416ffc797c45ce00c9c36c5ff6b08f3aff09857814045104fbeeb3fb",
+          "tests/test_model_profiles.py": "109effbb4deaaf09482ec0e78c7ecee5cf0b5b50b85edbec23b95ed156a209fa",
+          "tests/test_sdd.py": "1351e02244eb1faf94568b5df220116aa5ceac334368d1b962a831949707972f",
+          "uv.lock": "59dc0d18076fd5f63c998e1e1d5f616fbcf1a6025e3872fe3a6b15984f243cf5"
+        },
+        "digest": "5aefd70cddf53f706e1242c1319d148c77a3c0ec694fa57b3c4ca203ea7d0b5e"
+      },
+      "events": [
+        {
+          "at": "2026-12-11T07:26:53+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-11T07:27:19+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-12-11T07:30:09+00:00",
+          "event": "verificación",
+          "fingerprint": "13f7c77e59819e4f54e607151daffc33d0088fb93e8238470e083052b6001403"
+        },
+        {
+          "at": "2026-12-11T07:30:19+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "AC-01..AC-05 verificados; 610 pruebas unittest en verde; doctor y api publica OK"
+        },
+        {
+          "at": "2026-12-11T07:30:19+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "13f7c77e59819e4f54e607151daffc33d0088fb93e8238470e083052b6001403",
+        "at": "2026-12-11T07:30:09+00:00",
+        "deterministic_env": true
+      }
+    }
+  }
 }

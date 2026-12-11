@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "release-v1-9-0",
+  "title": "Publicación del release v1.9.0 de MicroSDD",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 3,
+  "method": {
+    "primary": "SDD",
+    "optional": [],
+    "notes": ""
+  },
+  "scope": {
+    "allowed_paths": [
+      "CHANGELOG.md",
+      "pyproject.toml",
+      "uv.lock",
+      ".microharness/sdd.py",
+      ".microharness/metrics.py",
+      "assets/proceso-versionado.md",
+      "docs/AGENT.md",
+      "tests/test_model_profiles.py",
+      "tests/test_sdd.py"
+    ],
+    "excluded": []
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01",
+      "AC-02",
+      "AC-03",
+      "AC-04",
+      "AC-05"
+    ],
+    "preconditions": [
+      "Rama main con las Fases 1-6 integradas y árbol limpio",
+      "Tag anterior v1.8.0 presente en 2d7b2c6",
+      "Suite unittest completa en verde antes del release"
+    ]
+  },
+  "testing": {
+    "strategy": "after",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests"
+      ]
+    ],
+    "protected_tests": [],
+    "min_tests": 600,
+    "mutation": {
+      "enabled": false,
+      "command": []
+    }
+  }
+}
