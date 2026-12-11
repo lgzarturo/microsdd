@@ -38,6 +38,10 @@ DEFAULT_RDD_MAX_FILES = 20
 DEFAULT_RDD_MAX_LINES = 500
 DEFAULT_REVERIFY_ON_CLOSE = False
 DEFAULT_VERIFICATION_TTL_S = 900
+DEFAULT_DETERMINISTIC_ENV = True
+DETERMINISTIC_ENV_VARS = {'PYTHONHASHSEED': '0', 'TZ': 'UTC', 'NO_COLOR': '1'}
+UNRESOLVED_SPEC_MARKERS = ('[DUDA]', '[SUPUESTO SIN CONFIRMAR]', '[POR CLARIFICAR]', '[TBD]')
+OPEN_QUESTION_KEYS = frozenset({'id', 'question', 'blocking', 'answer', 'resolved_by'})
 
 
 def _inline_runtime_meta_fallback():
@@ -199,6 +203,10 @@ CORRECTION_ROUTES = (
     ('placeholder', 'estatico', 'docs_placeholder_errors', 'rellenar docs/ con tabla regla|capa|función'),
     ('Pendiente de inspección', 'estatico', 'docs_placeholder_errors',
      'rellenar docs/ con tabla regla|capa|función'),
+    ('Duda bloqueante', 'humano', 'open_questions_errors',
+     'clarificar con el humano y registrar answer en spec.json + note --decision'),
+    ('dudas o supuestos sin resolver', 'estatico', 'open_questions_errors',
+     'clarificar con el humano y eliminar marcadores de duda'),
 )
 # Lista blanca de prefijos de argv para testing.commands y mutation.command (comparación exacta de tokens).
 TEST_COMMANDS = (
@@ -464,6 +472,7 @@ def config() -> dict:
         'rdd_max_lines': DEFAULT_RDD_MAX_LINES,
         'reverify_on_close': DEFAULT_REVERIFY_ON_CLOSE,
         'verification_ttl_s': DEFAULT_VERIFICATION_TTL_S,
+        'deterministic_env': DEFAULT_DETERMINISTIC_ENV,
     }
     data: dict = {}
     top_agents: dict[str, dict[str, str]] = {}
@@ -477,7 +486,7 @@ def config() -> dict:
         allowed = {
             'model', 'effort', 'profile', 'profiles', 'agents', 'agent_may_approve',
             'odd_max_retries', 'odd_rewrite_percent', 'rdd_max_files', 'rdd_max_lines',
-            'reverify_on_close', 'verification_ttl_s', 'metrics',
+            'reverify_on_close', 'verification_ttl_s', 'deterministic_env', 'metrics',
         }
         unknown = sorted(set(data) - allowed)
         if unknown:
@@ -494,6 +503,8 @@ def config() -> dict:
             raise ValueError('.microharness/config.json: agent_may_approve debe ser un booleano')
         if 'reverify_on_close' in data and not isinstance(data['reverify_on_close'], bool):
             raise ValueError('.microharness/config.json: reverify_on_close debe ser un booleano')
+        if 'deterministic_env' in data and not isinstance(data['deterministic_env'], bool):
+            raise ValueError('.microharness/config.json: deterministic_env debe ser un booleano')
         if 'metrics' in data:
             if not isinstance(data['metrics'], dict):
                 raise ValueError('.microharness/config.json: metrics debe ser un objeto')
@@ -522,7 +533,7 @@ def config() -> dict:
             cfg['profiles'] = merged
         for key in ('agent_may_approve', 'odd_max_retries', 'odd_rewrite_percent',
                     'rdd_max_files', 'rdd_max_lines', 'reverify_on_close', 'verification_ttl_s',
-                    'metrics'):
+                    'deterministic_env', 'metrics'):
             if key in data:
                 cfg[key] = data[key]
     profiles = cfg['profiles']
@@ -810,7 +821,7 @@ def new(slug: str) -> None:
         'max_iterations': 3,
         'method': {'primary': 'SDD', 'optional': [], 'notes': ''},
         'scope': {'allowed_paths': [], 'excluded': []},
-        'requirements': {'acceptance_ids': ['AC-01'], 'preconditions': []},
+        'requirements': {'acceptance_ids': ['AC-01'], 'preconditions': [], 'open_questions': []},
         'testing': {
             'strategy': 'tdd',
             'commands': [],
@@ -824,9 +835,16 @@ def new(slug: str) -> None:
         '# QUÉ: requisitos\n\n## Objetivo\n[PENDIENTE]\n\n## Precondiciones\n[PENDIENTE]\n\n'
         '## Requisitos EARS\n- REQ-01: WHEN [evento], THE [sistema] SHALL [conducta observable].\n\n'
         '## Criterios de aceptación\n- AC-01: [entrada, acción y salida esperada verificables].\n\n'
-        '## Fuera de alcance\n[PENDIENTE]\n', encoding='utf-8')
-    (path / 'plan.md').write_text('# CÓMO: diseño mínimo\n\n## Situación comprobada\n[PENDIENTE]\n\n'
-                                  '## Decisión y justificación\n[PENDIENTE]\n\n## Invariantes y riesgos\n[PENDIENTE]\n', encoding='utf-8')
+        '## Fuera de alcance\n[PENDIENTE]\n\n'
+        '## Dudas abiertas y supuestos\n'
+        '- Ninguna (registra cualquier ambigüedad bloqueante en spec.json: requirements.open_questions antes de aprobar).\n',
+        encoding='utf-8')
+    (path / 'plan.md').write_text(
+        '# CÓMO: diseño mínimo\n\n## Situación comprobada\n[PENDIENTE]\n\n'
+        '## Decisión y justificación\n[PENDIENTE]\n\n## Invariantes y riesgos\n[PENDIENTE]\n\n'
+        '## Contratos e invariantes deterministas\n'
+        '- Firmas/entradas/salidas observables, bordes y criterios de reproducibilidad.\n',
+        encoding='utf-8')
     (path / 'tareas.md').write_text('# PASOS: trabajo verificable\n\n- [ ] T01 (AC-01): [prueba o cambio mínimo concreto].\n'
                                    '- [ ] T02 (AC-01): [ejecutar verificación y comprobar resultado].\n', encoding='utf-8')
     memory = normalize_project(load(MEMORY))
@@ -1430,7 +1448,8 @@ def record_verification(slug: str) -> None:
     if slug not in memory.get('tasks', {}):
         raise ValueError(f'No existe memoria para la tarea {slug}')
     fp = code_fingerprint(spec.get('scope', {}).get('allowed_paths', []))
-    memory['tasks'][slug]['verification'] = {'fingerprint': fp, 'at': now()}
+    det_env = bool(config().get('deterministic_env', DEFAULT_DETERMINISTIC_ENV))
+    memory['tasks'][slug]['verification'] = {'fingerprint': fp, 'at': now(), 'deterministic_env': det_env}
     memory['tasks'][slug].setdefault('events', []).append({
         'at': now(), 'event': 'verificación', 'fingerprint': fp,
     })
@@ -1963,7 +1982,64 @@ def fitness_errors(spec: dict) -> list[str]:
     return errors
 
 
-def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, dict]:
+def open_questions_errors(spec: dict) -> list[str]:
+    """Valida requirements.open_questions y bloquea dudas bloqueantes sin respuesta."""
+    if spec.get('state') == 'terminado':
+        return []
+    reqs = spec.get('requirements', {})
+    if not isinstance(reqs, dict):
+        return ['requirements debe ser un objeto']
+    if 'open_questions' not in reqs:
+        return []
+    raw = reqs.get('open_questions')
+    if not isinstance(raw, list):
+        return ['requirements.open_questions debe ser una lista de objetos']
+    errors: list[str] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw):
+        tag = f'requirements.open_questions[{idx}]'
+        if not isinstance(item, dict):
+            errors.append(f'{tag} debe ser un objeto')
+            continue
+        unknown = sorted(set(item) - OPEN_QUESTION_KEYS)
+        if unknown:
+            errors.append(f'{tag}: claves no admitidas: {", ".join(unknown)}')
+        qid = item.get('id')
+        qid_ok = isinstance(qid, str) and bool(qid.strip())
+        if not qid_ok:
+            errors.append(f'{tag}.id debe ser una cadena no vacía')
+        elif qid in seen_ids:
+            errors.append(f'{tag}.id duplicado: {qid}')
+        else:
+            seen_ids.add(qid)
+        question = item.get('question')
+        q_ok = isinstance(question, str) and bool(question.strip())
+        if not q_ok:
+            errors.append(f'{tag}.question debe ser una cadena no vacía')
+        blocking = item.get('blocking', True)
+        blocking_ok = isinstance(blocking, bool)
+        if 'blocking' in item and not blocking_ok:
+            errors.append(f'{tag}.blocking debe ser booleano')
+        answer = item.get('answer')
+        ans_ok = answer is None or isinstance(answer, str)
+        if not ans_ok:
+            errors.append(f'{tag}.answer debe ser una cadena o null')
+        resolved_by = item.get('resolved_by')
+        if resolved_by is not None and not isinstance(resolved_by, str):
+            errors.append(f'{tag}.resolved_by debe ser una cadena o null')
+        if qid_ok and q_ok and blocking_ok and ans_ok and blocking:
+            if not (isinstance(answer, str) and answer.strip()):
+                errors.append(f'Duda bloqueante sin resolver ({qid}): {question.strip()}')
+    return errors
+
+
+def _build_run_env(cfg: dict) -> dict[str, str] | None:
+    if not cfg.get('deterministic_env', DEFAULT_DETERMINISTIC_ENV):
+        return None
+    return {**os.environ, **DETERMINISTIC_ENV_VARS}
+
+
+def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, dict, dict]:
     cfg = config()
     path, s, memory = task_files(slug)
     errors: list[str] = []
@@ -1974,7 +2050,7 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
         if not entry.name.isascii():
             errors.append(f'Nombre de archivo no ASCII en spec/{slug}/: {entry.name}')
     if errors:
-        return errors, {}, s
+        return errors, {}, s, cfg
     errors.extend(memory_integrity(memory))
     errors.extend(runtime_alignment_errors(cfg))
     errors.extend(skill_validation_errors())
@@ -2011,9 +2087,15 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
     for a in ids:
         if a not in reqs or a not in tasks:
             errors.append(f'{a} debe estar presente en requerimientos.md y tareas.md')
+    errors.extend(open_questions_errors(s))
     for doc, content in [('requerimientos.md', reqs), ('plan.md', design), ('tareas.md', tasks)]:
         if '[PENDIENTE]' in content or '[evento]' in content or '[entrada' in content or '[prueba o cambio' in content:
             errors.append(f'{doc} conserva marcadores de plantilla')
+        if s.get('state') != 'terminado':
+            lowered = content.lower()
+            for marker in UNRESOLVED_SPEC_MARKERS:
+                if marker.lower() in lowered:
+                    errors.append(f'{doc} contiene dudas o supuestos sin resolver ({marker}); clarifica antes de aprobar')
     if not re.search(r'\b(WHEN|WHILE|IF)\b.+\b(SHALL|THEN)\b', reqs, re.I):
         errors.append('Falta al menos un requisito EARS verificable')
     testing = s.get('testing', {})
@@ -2081,13 +2163,14 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
         shrink_errs, _rewrite_notes = core_shrink_errors(slug, memory)
         errors.extend(shrink_errs)
         errors.extend(rdd_diff_line_errors(s))
-    return errors, testing, s
+    return errors, testing, s, cfg
 
 
 def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
     with git_snapshot_scope():
-        errors, testing, s = _validate_static(slug, scope=scope)
+        errors, testing, s, cfg = _validate_static(slug, scope=scope)
     if run and not errors:
+        run_env = _build_run_env(cfg)
         mutation = testing.get('mutation', {})
         min_tests = testing.get('min_tests', 1)
         commands = [(c, True) for c in testing['commands']]
@@ -2098,7 +2181,8 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
                 command = [sys.executable, *command[1:]]
             print('EJECUTANDO:', ' '.join(command), flush=True)
             try:
-                outcome = subprocess.run(command, cwd=ROOT, check=False, timeout=300, capture_output=True)
+                outcome = subprocess.run(
+                    command, cwd=ROOT, env=run_env, check=False, timeout=300, capture_output=True)
                 echo(outcome.stdout, sys.stdout)
                 echo(outcome.stderr, sys.stderr)
                 if outcome.returncode:

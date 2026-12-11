@@ -12,9 +12,10 @@ Cada cambio se gestiona en una sola tarea `spec/<slug>/` con exactamente cuatro 
 
 ### Dos fases operativas
 
-1. **Fase 1 — Preparación y única autorización humana**:
-   - `autor` redacta requisitos EARS (`WHEN`/`WHILE`/`IF` … `SHALL`/`THEN`), `AC-*` verificables, diseño mínimo y pasos quirúrgicos.
-   - `sdd.py check <slug>` valida estructura, runtime, skills, whitelist de runners y `docs/`.
+1. **Fase 1 — Preparación, clarificación y única autorización humana**:
+   - `autor` redacta requisitos EARS (`WHEN`/`WHILE`/`IF` … `SHALL`/`THEN`), `AC-*` verificables, contratos deterministas en `plan.md` y pasos quirúrgicos; ante ambigüedades, las registra en `requirements.open_questions` (`blocking: true`) o con marcadores `[DUDA]` / `[SUPUESTO SIN CONFIRMAR]`.
+   - `lider` resuelve con el humano toda duda bloqueante (registrando respuestas con `note --decision`) antes de solicitar aprobación.
+   - `sdd.py check <slug>` valida estructura, ausencia de dudas bloqueantes/marcadores sin resolver, runtime, skills, whitelist de runners y `docs/`.
    - El humano aprueba la spec en lenguaje natural. Con `agent_may_approve: true` (default), solo `lider` registra la cita (`note --fact … --for-task <slug> --for-phase spec`) y ejecuta `approve <slug> spec --by '<nombre>' --evidence @note:<id>`. Con `agent_may_approve: false`, el humano ejecuta `approve` en su terminal externa.
 2. **Fase 2 — Loop autónomo bajo lease** (hasta `max_iterations` ≤ 3):
    - Con `agent_may_approve: true` y lease íntegro (`spec_fingerprint` sin cambios), `lider` coordina sin interrupciones: `implementador` (ODD/RDD) → `seal` autónomo si hay `testing.protected_tests` → `check <slug> --run` (escribe recibo `verification`) → `revisor` independiente → `review <slug> APROBADO|RECHAZADO` → con `APROBADO`, `approve <slug> close` autónomo y generación de `testigo.md`.
@@ -26,5 +27,5 @@ Cada cambio se gestiona en una sola tarea `spec/<slug>/` con exactamente cuatro 
 - **SDD (obligatorio)**: la spec aprobada es la única fuente de verdad.
 - **ODD (opcional)**: subtareas quirúrgicas, `note --for-phase odd-retry` (límite `odd_max_retries`, default 3), `note --progress`/`--discovery`, bloqueo de `Write` sobre archivos existentes y de `Edit`/`MultiEdit` ≥ `odd_rewrite_percent` (default 80%).
 - **RDD (opcional en lentes; recibo y tope global activos)**: recibo congelado al aprobar spec (`receipt.allowed_paths` + hashes + `digest`), kill switch de archivos (`rdd_max_files`, default 20) y líneas (`rdd_max_lines`, default 500; configurado a 1200 en este repositorio).
-- **Pruebas y verificación**: estrategia `tdd` o `after`, lista blanca de runners, pases reales ≥ `testing.min_tests`, sello monotónico de aserciones Python (`seal`), y puertas opcionales `testing.mutation` y `testing.fitness`.
+- **Pruebas y verificación**: estrategia `tdd` o `after`, entorno determinista por defecto (`deterministic_env: true` en `config.json`: `PYTHONHASHSEED=0`, `TZ=UTC`, `NO_COLOR=1`), lista blanca de runners, pases reales ≥ `testing.min_tests`, sello monotónico de aserciones Python (`seal`), y puertas opcionales `testing.mutation` y `testing.fitness`.
 - **Runtime y skills**: `sdd.py check` y `sdd.py doctor` verifican alineación de `.microharness/config.json` (incluido `agents` por rol) con `.claude/settings.json` y `.claude/agents/*.md`, así como el contrato de `.claude/skills/*/SKILL.md`.
