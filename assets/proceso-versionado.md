@@ -10,8 +10,8 @@ Se basa en Semantic Versioning 2.0.0 (https://semver.org/lang/es/) y en Conventi
 
 ## Estado actual
 
-- Versión en el árbol de trabajo y release: `1.8.0` (`.microharness/sdd.py`, `.microharness/metrics.py` y `pyproject.toml`), con `CHANGELOG.md` actualizado para `[1.8.0] - 2026-11-29` y tag anotado `v1.8.0` sobre `main`.
-- Capacidades integradas en `1.8.0`: catálogo de perfiles integrados para Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, híbridos `hybrid-opus-sonnet` y `hybrid-fable-opus`), overrides por rol (`agents` en `config.json`), validador determinista de skills (`skill_validation_errors`), `sdd.py doctor [--json]`, endurecimiento de `paths.py` (coincidencia anclada a raíz con `**`), conteo de archivos nuevos en `rdd_max_files` y casefold Windows en `pretool.py`, subcomando experimental `sdd.py symbols`, acciones `sdd.py release prepare|tag` (R-01 a R-07) y `limpiar_arnes.py --keep-docs`.
+- Versión en el árbol de trabajo y release: `1.9.0` (`.microharness/sdd.py`, `.microharness/metrics.py` y `pyproject.toml`), con `CHANGELOG.md` actualizado para `[1.9.0] - 2026-12-11` y tag anotado `v1.9.0` sobre `main`.
+- Capacidades integradas en `1.9.0`: motor de rendimiento (`runtime_meta.py`, `_GitSnapshot`, `stat_cache`, reutilización de verificación al cierre con `verification_ttl_s`/`reverify_on_close`), compuerta clarificadora (`open_questions` + marcadores) y `deterministic_env`, validación multi-stack (`validation.py`, `validation.checks`, `diff_hygiene`), detección de stack/estilo y generación no invasiva de linters (`project_detect.py`, `sdd.py detect`, `sdd.py lint init`), y arnés agnóstico al agente (`.microharness/policy.py`, `sdd.py guard`, `--adapter claude-code|agents-md|git-hooks|all`).
 
 
 ## API pública

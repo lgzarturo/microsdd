@@ -2,6 +2,19 @@
 
 Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de los asuntos de commit; se omiten los commits de merge, que no aportan cambios propios (su contenido figura en los commits integrados).
 
+## [1.9.0] - 2026-12-11
+
+### Añadido
+- `harness`: módulo `.microharness/runtime_meta.py`, snapshot único Git por validación (`_GitSnapshot`), caché `stat` de hashes en `rdd_runtime.json`, ejecución paralela en `check --run` y reutilización del recibo `verification` en `approve close` dentro de `verification_ttl_s` (opción estricta `reverify_on_close: true` o `--force-run`)
+- `sdd`: compuerta clarificadora obligatoria (`requirements.open_questions` con `blocking: true` sin respuesta y marcadores `[DUDA]`/`[SUPUESTO SIN CONFIRMAR]`/`[POR CLARIFICAR]`/`[TBD]` bloquean `check` y `approve spec`) y entorno determinista en `check --run` (`deterministic_env: true`: `PYTHONHASHSEED=0`, `TZ=UTC`, `NO_COLOR=1`)
+- `validation`: módulo `.microharness/validation.py` con parsers multi-stack (`vitest`, `jest`, `node --test`, `phpunit`, `pest`, `rspec`, `dotnet`, además de `unittest`/`pytest`/`bun`/`cargo`/`go`/`maven`/`gradle`), puerta `validation.checks` bajo lista blanca `QUALITY_COMMANDS`, higiene determinista del diff (`diff_hygiene`), `max_lines` genérico y conteo heurístico de aserciones no Python
+- `detect`: módulo `.microharness/project_detect.py` junto a `sdd.py init --detect`, `sdd.py detect [--json] [--write-profile]` y `sdd.py lint init [--dry-run|--apply] [--stack ...]` para detección de stacks/estilo y generación no invasiva de `.editorconfig` + linters calibrados
+- `adapters`: motor canónico agnóstico al agente `.microharness/policy.py`, subcomando `sdd.py guard` (puntual y `--diff --staged`), detección multi-proveedor de sesión (`detect_agent_env()`), adaptador fino `.claude/hooks/pretool.py` e instalador `--adapter claude-code|agents-md|git-hooks|all` (default retrocompatible `claude-code`)
+
+### Otros
+- `docs`: actualización integral de `README.md`, `docs/*.md` y `assets/*.md` (`D-18`–`D-22`, API pública, guía y referencia completa)
+- `release`: archivado de `historial/1.8.0/` y suites de pruebas `test_phase1_performance`, `test_phase2_clarify_determinism`, `test_phase3_validation`, `test_phase4_detect_lint` y `test_phase5_agnostic_harness`
+
 ## [1.8.0] - 2026-11-29
 
 ### Añadido
