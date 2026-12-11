@@ -8,6 +8,7 @@
 | `.microharness/paths.py` | Normalización y matching anclado a la raíz segmento a segmento (`normalized_rel`, `path_allowed`) con soporte `**` recursivo compartido entre `sdd.py` y `.claude/hooks/pretool.py`. |
 | `.microharness/runtime_meta.py` | Metadatos compartidos de runtime (`BUILTIN_PROFILES`, `AGENT_NAMES`, `EFFORTS`, frontmatter YAML mínimo) consumidos por `sdd.py` y `installer.py`. |
 | `.microharness/validation.py` | Validación multi-stack (`validation.checks`, parsers ampliados de runners, higiene del diff, `max_lines` genérico y conteo de aserciones no Python). |
+| `.microharness/project_detect.py` | Detección de stacks/herramientas/estilo real y generación no invasiva de `.editorconfig` + linters calibrados (`sdd.py detect`, `lint init`). |
 | `.microharness/python.sh` / `.ps1` / `.cmd` | Lanzadores multiplataforma que eligen el primer Python ≥ 3.10 (`MICROSDD_PYTHON` → `uv` → `python3`/`python` → `py -3`). |
 | `.microharness/memory.json` | Estado operativo versionable del proyecto: observaciones, decisiones, progreso, descubrimientos, aprobaciones, recibos RDD, sellos de pruebas, verificación, testigo y eventos. |
 | `.microharness/config.json` | Configuración humana opcional (fuente de verdad): `profile`, `model`, `effort`, `profiles`, `agents` (overrides por rol), `agent_may_approve`, límites ODD/RDD, `reverify_on_close`/`verification_ttl_s` y opciones de `metrics`. |

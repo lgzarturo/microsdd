@@ -17,7 +17,7 @@ NOTE_EVIDENCE_CMD_RE = re.compile(r'--evidence\s+@note:[a-zA-Z0-9_-]+')
 GATED_SUBCOMMANDS = ('approve', 'seal', 'allow-test-command')
 SDD_ALLOWED = (
     'init', 'new', 'check', 'review', 'commit-check', 'note', 'release',
-    'correct', 'corrections', 'doctor', 'symbols', '--version', '--help',
+    'correct', 'corrections', 'doctor', 'detect', 'lint', 'symbols', '--version', '--help',
 )
 LAUNCHERS = (
     ['sh', '.microharness/python.sh'],
@@ -33,6 +33,7 @@ HARNESS_EDITABLE = (
     '.microharness/paths.py',
     '.microharness/runtime_meta.py',
     '.microharness/validation.py',
+    '.microharness/project_detect.py',
     '.microharness/python.sh',
     '.microharness/python.ps1',
     '.microharness/python.cmd',
@@ -778,6 +779,11 @@ def guard_segment(cmd: str, cwd: str | None = None, agent: str = '') -> str | No
                 if args and args[0] in GATED_SUBCOMMANDS:
                     return deny_or_allow_gated(cmd, cwd, agent, toks)
                 if args and args[0] in SDD_ALLOWED:
+                    if args[0] == 'lint' and '--apply' in args:
+                        return ('lint init --apply solo lo ejecuta el humano en su terminal fuera de '
+                                'Claude Code; usa --dry-run para previsualizar.')
+                    if args[0] == 'detect' and '--write-profile' in args and agent != 'lider':
+                        return 'Solo el líder o el humano pueden ejecutar detect --write-profile.'
                     return None
                 return msg_protected()
             if legit_exception(toks):

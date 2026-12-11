@@ -243,6 +243,37 @@ def _load_validation_mod():
 
 _val = _load_validation_mod()
 
+
+def _inline_detect_fallback():
+    """Fallback mínimo si sdd.py se ejecuta aislado sin project_detect.py hermano."""
+    empty = {
+        'schema_version': 1, 'stacks': [], 'has_typescript': False,
+        'existing_configs': {}, 'available_tools': {}, 'style': {},
+        'suggested_testing_commands': [], 'suggested_validation_checks': [],
+    }
+    return type('detect_fallback', (), {
+        'detect_project': staticmethod(lambda _r: dict(empty)),
+        'plan_lint_init': staticmethod(lambda _r, _p, stacks_filter=None: {
+            'entries': [], 'install_hints': [], 'suggested_validation_checks': [],
+        }),
+        'apply_lint_init': staticmethod(lambda _r, _pl: []),
+    })()
+
+
+def _load_detect_mod():
+    path = Path(__file__).resolve().parent / 'project_detect.py'
+    if not path.is_file():
+        return _inline_detect_fallback()
+    spec = importlib.util.spec_from_file_location('_microsdd_detect', path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'No se pudo cargar {path}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_detect = _load_detect_mod()
+
 # Lista blanca de prefijos de argv para testing.commands y mutation.command (comparación exacta de tokens).
 TEST_COMMANDS = (
     ('python', '-m', 'unittest'), ('python3', '-m', 'unittest'), ('python', '-m', 'pytest'),
@@ -810,10 +841,29 @@ def normalize_project(memory: dict) -> dict:
     return memory
 
 
+def _format_detected_docs_section(profile: dict) -> str:
+    stacks = ', '.join(profile.get('stacks') or []) or 'ninguno detectado'
+    style = profile.get('style') or {}
+    existing = [
+        f'{k}: {", ".join(v)}'
+        for k, v in sorted((profile.get('existing_configs') or {}).items()) if v
+    ]
+    existing_line = '; '.join(existing) if existing else 'ninguna'
+    return (
+        '\n## Stack detectado\n\n'
+        f'- **Stacks:** {stacks}\n'
+        f'- **Configuraciones previas:** {existing_line}\n'
+        f'- **Estilo inferido:** EOL `{style.get("eol", "lf")}`, '
+        f'indentación `{style.get("indent_style", "space")}` ({style.get("indent_size", 4)}), '
+        f'línea máx. `{style.get("line_length", 100)}`\n'
+    )
+
+
 @memory_lock()
-def ensure_init() -> None:
+def ensure_init(detect: bool = False) -> None:
     (ROOT / 'docs').mkdir(exist_ok=True)
     (ROOT / 'spec').mkdir(exist_ok=True)
+    created_docs: set[str] = set()
     for doc in DOCS:
         p = ROOT / 'docs' / doc
         old = LEGACY_DOCS.get(doc)
@@ -827,6 +877,7 @@ def ensure_init() -> None:
         elif not p.exists():
             title = doc.removesuffix('.md')
             p.write_text(DOCS_TABLE_TEMPLATE.format(title=title), encoding='utf-8')
+            created_docs.add(doc)
     if not MEMORY.exists():
         dump(MEMORY, json.loads(json.dumps(EMPTY_MEMORY)))
     else:
@@ -837,7 +888,44 @@ def ensure_init() -> None:
         if before != after:
             dump(MEMORY, memory)
     clear_rdd_runtime()
+    if detect:
+        profile = _detect.detect_project(ROOT)
+        dump(MEMORY.parent / 'project-profile.json', profile)
+        section = _format_detected_docs_section(profile)
+        for doc in ('AGENT.md', 'convenciones.md'):
+            if doc in created_docs:
+                doc_path = ROOT / 'docs' / doc
+                doc_path.write_text(doc_path.read_text(encoding='utf-8') + section, encoding='utf-8')
     print('Contexto inicializado, sin sobrescribir documentación existente.')
+
+
+def _profile_defaults_for_new(memory: dict) -> tuple[list[list[str]], dict | None]:
+    profile_path = MEMORY.parent / 'project-profile.json'
+    if not profile_path.is_file():
+        return [], None
+    try:
+        prof = load(profile_path)
+    except (OSError, ValueError):
+        return [], None
+    if not isinstance(prof, dict):
+        return [], None
+    allowed_tests, _ = allowed_test_commands(memory)
+    allowed_quality = list(_val.QUALITY_COMMANDS) + allowed_tests[len(TEST_COMMANDS):]
+    testing_cmds = [
+        cmd for cmd in prof.get('suggested_testing_commands', [])
+        if isinstance(cmd, list) and command_allowed(cmd, allowed_tests)
+    ]
+    checks = []
+    for chk in prof.get('suggested_validation_checks', []):
+        if not isinstance(chk, dict) or not chk.get('available'):
+            continue
+        cmd = chk.get('command')
+        if not command_allowed(cmd, allowed_quality):
+            continue
+        entry = {k: chk[k] for k in ('kind', 'command', 'scope_mode', 'extensions') if k in chk}
+        checks.append(entry)
+    validation = {'checks': checks, 'diff_hygiene': True} if checks else None
+    return testing_cmds, validation
 
 
 @memory_lock()
@@ -848,6 +936,8 @@ def new(slug: str) -> None:
     if path.exists():
         raise ValueError('Ya existe una especificación con ese nombre.')
     path.mkdir(parents=True)
+    memory = normalize_project(load(MEMORY))
+    suggested_tests, suggested_validation = _profile_defaults_for_new(memory)
     spec = {
         'schema_version': 1,
         'id': slug,
@@ -862,11 +952,12 @@ def new(slug: str) -> None:
         'requirements': {'acceptance_ids': ['AC-01'], 'preconditions': [], 'open_questions': []},
         'testing': {
             'strategy': 'tdd',
-            'commands': [],
+            'commands': suggested_tests,
             'protected_tests': [],
             'mutation': {'enabled': False, 'command': [], 'reason': 'Activar solo si hay lógica crítica y herramienta existente.'},
             'fitness': {'enabled': False, **FITNESS_DEFAULTS},
-        }
+        },
+        **({'validation': suggested_validation} if suggested_validation is not None else {}),
     }
     dump(path / 'spec.json', spec)
     (path / 'requerimientos.md').write_text(
@@ -885,7 +976,6 @@ def new(slug: str) -> None:
         encoding='utf-8')
     (path / 'tareas.md').write_text('# PASOS: trabajo verificable\n\n- [ ] T01 (AC-01): [prueba o cambio mínimo concreto].\n'
                                    '- [ ] T02 (AC-01): [ejecutar verificación y comprobar resultado].\n', encoding='utf-8')
-    memory = normalize_project(load(MEMORY))
     memory['tasks'][slug] = {
         'approvals': {'spec': None, 'close': None},
         'witness': None,
@@ -2337,6 +2427,8 @@ def require_human_terminal(action: str) -> None:
             suffix = 'approve <slug> spec --by <nombre> --evidence <texto|@note:id>'
         elif action == 'allow-test-command':
             suffix = 'allow-test-command <token>... --evidence @note:<id>'
+        elif action == 'lint init --apply':
+            suffix = 'lint init --apply'
         else:
             suffix = '<subcomando>'
         hint = _example_sdd_command(suffix)
@@ -3057,12 +3149,66 @@ def _configure_stdio_utf8() -> None:
             continue
 
 
+def cmd_detect(as_json: bool = False, write_profile: bool = False) -> int:
+    """Detecta stack, linters, herramientas y estilo del proyecto (solo lectura salvo --write-profile)."""
+    profile = _detect.detect_project(ROOT)
+    if write_profile:
+        dump(MEMORY.parent / 'project-profile.json', profile)
+    if as_json:
+        print(json.dumps(profile, ensure_ascii=False, indent=2))
+        return 0
+    stacks = ', '.join(profile.get('stacks') or []) or '(ninguno)'
+    style = profile.get('style') or {}
+    print(f'MicroSDD {__version__} · detect')
+    print(f'Stacks: {stacks}' + (' (TypeScript)' if profile.get('has_typescript') else ''))
+    print(f"Estilo inferido ({style.get('sample_files', 0)} archivos): "
+          f"eol={style.get('eol', 'lf')} indent={style.get('indent_style', 'space')}:{style.get('indent_size', 4)} "
+          f"line_length={style.get('line_length', 100)}")
+    for stack, items in sorted((profile.get('existing_configs') or {}).items()):
+        if items:
+            print(f'  config {stack}: {", ".join(items)}')
+    if profile.get('suggested_testing_commands'):
+        print('Tests sugeridos: ' + ', '.join(' '.join(c) for c in profile['suggested_testing_commands']))
+    if profile.get('suggested_validation_checks'):
+        checks_txt = ', '.join(
+            f"{c['kind']}:{' '.join(c['command'])}" + ('' if c.get('available') else ' (no instalado)')
+            for c in profile['suggested_validation_checks']
+        )
+        print('Checks sugeridos: ' + checks_txt)
+    if write_profile:
+        print('Perfil guardado en .microharness/project-profile.json.')
+    return 0
+
+
+def cmd_lint_init(apply: bool = False, stacks: list[str] | None = None) -> int:
+    """Previsualiza o genera configuraciones de linters calibradas al estilo detectado."""
+    if apply:
+        require_human_terminal('lint init --apply')
+    profile = _detect.detect_project(ROOT)
+    plan = _detect.plan_lint_init(ROOT, profile, stacks_filter=stacks)
+    entries = plan.get('entries') or []
+    print('Plan lint init:')
+    if not entries:
+        print('  (sin configuraciones aplicables para los stacks detectados)')
+    for entry in entries:
+        tag = {'create': 'crear', 'keep': 'conservar', 'skip': 'omitir'}.get(entry['action'], entry['action'])
+        print(f"  [{tag}] {entry['path']} — {entry['reason']}")
+    for hint in plan.get('install_hints') or []:
+        print(f'AVISO: {hint}')
+    if not apply:
+        print('Simulación (--dry-run): no se escribió nada.')
+        return 0
+    created = _detect.apply_lint_init(ROOT, plan)
+    print(f'Archivos creados: {", ".join(created)}' if created else 'Sin archivos nuevos por crear.')
+    return 0
+
+
 def main() -> int:
     _configure_stdio_utf8()
     p = argparse.ArgumentParser(description='MicroSDD · validación y memoria, no orquestación LLM')
     p.add_argument('--version', action='version', version=f'MicroSDD {__version__}')
     sub = p.add_subparsers(dest='command', required=True)
-    sub.add_parser('init')
+    init_p = sub.add_parser('init'); init_p.add_argument('--detect', action='store_true')
     sub.add_parser('new').add_argument('slug')
     check = sub.add_parser('check'); check.add_argument('slug'); check.add_argument('--run', action='store_true'); check.add_argument('--no-scope', action='store_true')
     ap = sub.add_parser('approve'); ap.add_argument('slug'); ap.add_argument('phase', choices=('spec', 'close')); ap.add_argument('--by', required=True); ap.add_argument('--evidence', required=True); ap.add_argument('--force-run', action='store_true', help='Re-ejecuta pruebas en approve close aunque el recibo verification siga vigente.')
@@ -3087,6 +3233,15 @@ def main() -> int:
     corr = sub.add_parser('correct'); corr.add_argument('message', nargs='?', default='')
     crep = sub.add_parser('corrections'); crep.add_argument('--since', required=True)
     doc_p = sub.add_parser('doctor'); doc_p.add_argument('--json', action='store_true', dest='as_json')
+    det_p = sub.add_parser('detect')
+    det_p.add_argument('--json', action='store_true', dest='as_json')
+    det_p.add_argument('--write-profile', action='store_true')
+    lint_p = sub.add_parser('lint')
+    lint_sub = lint_p.add_subparsers(dest='lint_action', required=True)
+    lint_init_p = lint_sub.add_parser('init')
+    lint_init_p.add_argument('--dry-run', action='store_true')
+    lint_init_p.add_argument('--apply', action='store_true')
+    lint_init_p.add_argument('--stack', action='append', choices=('python', 'js-ts', 'go', 'rust', 'kotlin'))
     sym_p = sub.add_parser('symbols'); sym_p.add_argument('paths', nargs='*', metavar='ruta')
     args = p.parse_args()
     try:
@@ -3095,7 +3250,7 @@ def main() -> int:
                                          slug=getattr(args, 'slug', None),
                                          phase=getattr(args, 'phase', None),
                                          by=getattr(args, 'by', '') or '')
-        if args.command == 'init': ensure_init()
+        if args.command == 'init': ensure_init(detect=args.detect)
         elif args.command == 'new': new(args.slug)
         elif args.command == 'check':
             failures = validate(args.slug, run=args.run, scope=not args.no_scope)
@@ -3129,6 +3284,12 @@ def main() -> int:
         elif args.command == 'correct': cmd_correct(args.message)
         elif args.command == 'corrections': cmd_corrections(args.since)
         elif args.command == 'doctor': return cmd_doctor(as_json=args.as_json)
+        elif args.command == 'detect': return cmd_detect(as_json=args.as_json, write_profile=args.write_profile)
+        elif args.command == 'lint':
+            if args.lint_action == 'init':
+                if args.dry_run and args.apply:
+                    raise ValueError('Usa --dry-run o --apply, no ambos.')
+                return cmd_lint_init(apply=args.apply, stacks=args.stack)
         elif args.command == 'symbols':
             print(json.dumps(symbols(args.paths), separators=(',', ':')))
         return 0

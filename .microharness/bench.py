@@ -92,6 +92,7 @@ HARNESS_FILES = (
     '.microharness/paths.py',
     '.microharness/runtime_meta.py',
     '.microharness/validation.py',
+    '.microharness/project_detect.py',
     '.microharness/python.sh',
     '.microharness/python.ps1',
     '.microharness/python.cmd',
