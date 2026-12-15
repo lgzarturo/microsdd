@@ -2,6 +2,11 @@
 
 Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de los asuntos de commit; se omiten los commits de merge, que no aportan cambios propios (su contenido figura en los commits integrados).
 
+## Sin publicar
+
+### Añadido
+- Guía breve y skill local de Codex para colaborar en MicroSDD.
+
 ## [1.9.0] - 2026-12-11
 
 ### Añadido
