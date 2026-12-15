@@ -5,6 +5,8 @@
 
 > **Propósito:** código mínimo, correcto, verificable y trazable. Agnóstico al stack y al agente (`claude-code` como adaptador predeterminado, más `agents-md` y `git-hooks`). Sin SDK, servidor, base de datos ni dependencia de Python aparte de la biblioteca estándar.
 
+Para colaborar en este repositorio con Codex, consulta [AGENTS.md](AGENTS.md). La [skill local](.agents/skills/microsdd/SKILL.md) guía el uso del arnés. El instalador no distribuye esta guía a otros proyectos.
+
 ## 1. Requisitos
 
 | Requisito | Versión | Para qué |
