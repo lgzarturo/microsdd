@@ -4,6 +4,9 @@ Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de l
 
 ## Sin publicar
 
+### Corregido
+- El benchmark manual omite el trabajo de pago cuando no quedan pendientes, limita el uso de la clave y comprueba el avance y los errores del proceso.
+
 ### Añadido
 - Guía breve y skill local de Codex para colaborar en MicroSDD.
 

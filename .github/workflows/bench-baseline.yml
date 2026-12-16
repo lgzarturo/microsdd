@@ -1,10 +1,3 @@
-# Fill pending DeepSeek (Arturo 22 oct 19:30 Cancún).
-# Solo workflow_dispatch.
-# Secret: OPENROUTER_API_KEY. Claude Code pin 2.1.197.
-#
-# Presupuesto NUEVO: 100 requests (prior=0) · candado $0.10 usage Δ.
-# Rellena 14 celdas pending (r1 resto + r2) con priorReport de las 16 hechas.
-# maxTurnsPerCell=6. Proxy: solo POST; rpm espera; key solo aquí.
 name: bench-baseline
 on:
   workflow_dispatch:
@@ -14,24 +7,46 @@ env:
   CLAUDE_CODE_VERSION: "2.1.197"
   BENCH_PRIOR_REQUESTS: "0"
   BENCH_MODEL: deepseek/deepseek-v4-flash
+concurrency:
+  group: bench-baseline
+  cancel-in-progress: false
 jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      pending: ${{ steps.count.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: count
+        run: |
+          python3 <<'PY'
+          import json, os
+          from pathlib import Path
+          from scripts.benchmark_pending import pending_cells
+          prior = Path('bench/baseline/bench-report.sanitized.json')
+          count = len(pending_cells(json.loads(prior.read_text(encoding='utf-8'))))
+          print('Pendientes:', count)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'pending={count}', file=output)
+          PY
+
   fill-pending:
+    needs: inspect
+    if: needs.inspect.outputs.pending != '' && needs.inspect.outputs.pending != '0'
+    environment: benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       CI: "true"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Require OpenRouter secret
-        run: |
-          if [ -z "${OPENROUTER_API_KEY}" ]; then
-            echo "ERROR: secret OPENROUTER_API_KEY no expuesto en Actions."
-            exit 1
-          fi
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -55,7 +70,7 @@ jobs:
             exit 1
           }
 
-      - name: Configure fill (14 pending + priorReport)
+      - name: Configure pending cells
         run: |
           python3 <<'PY'
           import json, os
@@ -64,23 +79,10 @@ jobs:
           if not prior.is_file():
               raise SystemExit(f'priorReport ausente: {prior}')
           prior_data = json.loads(prior.read_text(encoding='utf-8'))
-          pending = [
-              {
-                  'taskId': c['taskId'],
-                  'variant': c['variant'],
-                  'repetition': int(c['repetition']),
-              }
-              for c in (prior_data.get('cells') or [])
-              if c.get('pending')
-          ]
-          # Orden: r1 resto, luego r2 (balanceado si corta).
-          pending.sort(key=lambda x: (
-              x['repetition'], x['taskId'],
-              0 if x['variant'] == 'base' else 1,
-          ))
-          if len(pending) != 14:
-              raise SystemExit(
-                  f'se esperaban 14 pending; got {len(pending)}: {pending}')
+          from scripts.benchmark_pending import pending_cells
+          pending = pending_cells(prior_data)
+          if not pending:
+              raise SystemExit('No quedan pendientes en el informe')
           p = Path('bench/config.json')
           cfg = json.loads(p.read_text(encoding='utf-8'))
           model = os.environ['BENCH_MODEL']
@@ -106,6 +108,8 @@ jobs:
           PY
 
       - name: Candado pre-fill ($0.10)
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           mkdir -p bench-out
           python3 <<'PY'
@@ -113,7 +117,9 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, '.microharness')
           import bench as b
-          key = os.environ.get('OPENROUTER_API_KEY') or ''
+          key = os.environ['OPENROUTER_API_KEY']
+          if not key:
+              raise SystemExit('Falta OPENROUTER_API_KEY')
           model = os.environ['BENCH_MODEL']
           b.assert_bench_model(model)
           cfg = b.load_config()
@@ -148,9 +154,10 @@ jobs:
           print('lock ok', model, 'est', est, 'price/1M', p_prompt, p_comp)
           PY
 
-      - name: Run fill 14 pending
+      - name: Run pending cells
         id: fill_run
-        continue-on-error: true
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           mkdir -p bench-out
           set +e
@@ -164,7 +171,9 @@ jobs:
           exit 0
 
       - name: Candado post + sanitize
-        if: always()
+        if: always() && steps.fill_run.outputs.fill_exit != ''
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           python3 <<'PY'
           import json, os, sys
@@ -173,12 +182,14 @@ jobs:
           import bench as b
           out = Path('bench-out')
           out.mkdir(exist_ok=True)
-          key = os.environ.get('OPENROUTER_API_KEY') or ''
+          key = os.environ['OPENROUTER_API_KEY']
+          if not key:
+              raise SystemExit('Falta OPENROUTER_API_KEY')
           cfg = b.load_config()
           max_spend = float(cfg.get('maxSpendUsd', 0.10))
           approach = float(cfg.get('spendApproachRatio', 0.8))
           before_path = out / 'usage-before.json'
-          before = json.loads(before_path.read_text(encoding='utf-8'))['usage'] if before_path.is_file() else b.read_usage(b.fetch_openrouter_key(key))
+          before = json.loads(before_path.read_text(encoding='utf-8'))['usage']
           after = b.read_usage(b.fetch_openrouter_key(key))
           delta = max(0.0, after - float(before))
           spend_ok = delta < max_spend * approach
@@ -240,30 +251,17 @@ jobs:
             bench-out/or-proxy-count.json
           if-no-files-found: warn
 
-      - name: Fail if incomplete or spend exceeded
-        if: always()
+      - name: Verify progress and runner status
+        env:
+          FILL_EXIT: ${{ steps.fill_run.outputs.fill_exit }}
         run: |
           python3 <<'PY'
-          import json, sys
+          import json, os
           from pathlib import Path
-          ua = Path('bench-out/usage-after.json')
-          if ua.is_file() and json.loads(ua.read_text(encoding='utf-8')).get('spendOk') is False:
-              print('FAIL: gasto')
-              raise SystemExit(1)
-          p = Path('bench-out/bench-report.sanitized.json')
-          if not p.is_file():
-              print('FAIL: no report')
-              raise SystemExit(1)
-          rep = json.loads(p.read_text(encoding='utf-8'))
-          cells = rep.get('cells') or []
-          valid = [c for c in cells if not c.get('pending')]
-          pend = [c for c in cells if c.get('pending')]
-          print(f'valid={len(valid)} pending={len(pend)} verdict={rep.get("verdict")} '
-                f'proxy={rep.get("proxyCount")} delta={rep.get("usageDelta")}')
-          if len(valid) < 16:
-              raise SystemExit(f'FAIL: esperaba >=16 validas (previas+fill); got {len(valid)}')
-          # Ideal: 30/30. Si quedan pending por tope, no fallar el job si hay avance.
-          if len(valid) == 0:
-              raise SystemExit('FAIL: cero celdas validas')
-          raise SystemExit(0)
+          from scripts.benchmark_pending import verify_progress
+          prior = Path('bench/baseline/bench-report.sanitized.json')
+          result = Path('bench-out/bench-report.sanitized.json')
+          verify_progress(json.loads(prior.read_text(encoding='utf-8')),
+                          json.loads(result.read_text(encoding='utf-8')),
+                          int(os.environ['FILL_EXIT']))
           PY

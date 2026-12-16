@@ -139,3 +139,20 @@ Flujo completo, archivos, máquina de estados y `spec.json`: [assets/arnes-compl
 MicroSDD se distribuye bajo la licencia MIT. Copyright (c) 2026 Arturo López. Consulte [LICENSE](LICENSE).
 
 Los archivos que `microsdd install` copia en otro repositorio siguen bajo MIT; conserve el aviso de copyright y de permiso (el instalador no los añade por usted).
+
+## Benchmark manual de GitHub Actions
+
+Ejecuta `bench-baseline` desde `main`. El primer job valida el informe histórico
+sin credenciales. Si no quedan pendientes, termina sin instalar Claude Code ni
+consultar OpenRouter. El informe histórico no demuestra la eficacia del arnés.
+
+Si quedan pendientes, el entorno `benchmark` debe permitir solo la rama `main`.
+Configura `OPENROUTER_API_KEY` preferentemente en ese entorno. GitHub también
+puede resolver un secreto existente del repositorio. Solo los pasos de gasto
+y ejecución reciben la clave. Se serializan las ejecuciones y se mantienen
+los topes de 100 solicitudes y 0,10 USD, con corte preventivo al 80 %.
+
+El resultado debe conservar las celdas previas y reducir las pendientes.
+Un corte por límite con avance puede ser parcial. Un aborto, un fallo del
+proceso o del control de gasto deja la ejecución en rojo. Los artefactos
+saneados quedan disponibles para revisión.
