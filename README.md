@@ -156,3 +156,19 @@ El resultado debe conservar las celdas previas y reducir las pendientes.
 Un corte por límite con avance puede ser parcial. Un aborto, un fallo del
 proceso o del control de gasto deja la ejecución en rojo. Los artefactos
 saneados quedan disponibles para revisión.
+
+## Pruebas y contexto en CI
+
+En Windows, `python -X utf8 scripts/ci_tests.py` descubre la suite completa,
+agrupa por módulo para preservar fixtures y usa hasta tres procesos. Compara
+el inventario y el total ejecutado, muestra tiempos por módulo y propaga fallos.
+Ubuntu mantiene la referencia serial con `python -m unittest discover -s tests -v`.
+Cada job tiene 15 minutos. Un nuevo commit cancela la ejecución previa del mismo
+PR. El benchmark manual conserva sus límites de gasto y su cola independiente.
+Dependabot revisa GitHub Actions y uv cada semana.
+
+El límite de `AGENTS.md` es de 2048 bytes. En PR se compara también el tamaño
+UTF-8 normalizado a LF con la base. Si crece más del 10 %, añade al registro
+de cambios una línea nueva con `- Context-budget: ` y explica la razón para
+la revisión. El límite absoluto sigue vigente. La skill local indica cómo
+reutilizar evidencia entre flujos sin omitir aprobaciones.

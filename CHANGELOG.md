@@ -4,6 +4,11 @@ Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de l
 
 ## Sin publicar
 
+### Cambiado
+- La suite de Windows se reparte por módulos. CI controla tiempos y crecimiento
+  del contexto y cancela ejecuciones obsoletas del mismo PR. Dependabot revisa
+  acciones y uv. La skill de MicroSDD coordina el uso de evidencia compartida.
+
 ### Corregido
 - El benchmark manual omite el trabajo de pago cuando no quedan pendientes, limita el uso de la clave y comprueba el avance y los errores del proceso.
 

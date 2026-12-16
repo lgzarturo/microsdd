@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "id": "ci-contexto",
+  "title": "Optimizar las pruebas de Windows y controlar el contexto de CI",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 3,
+  "method": {
+    "primary": "SDD",
+    "optional": [],
+    "notes": ""
+  },
+  "scope": {
+    "allowed_paths": [
+      ".github/workflows/tests.yml",
+      ".github/workflows/bench-baseline.yml",
+      ".github/dependabot.yml",
+      "assets/ci-matrix-windows.yml",
+      "scripts/ci_tests.py",
+      "tests/test_ci_tests.py",
+      "tests/test_codex_context.py",
+      "AGENTS.md",
+      ".agents/skills/microsdd/SKILL.md",
+      "README.md",
+      "CHANGELOG.md"
+    ],
+    "excluded": []
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01"
+    ],
+    "preconditions": [],
+    "open_questions": []
+  },
+  "testing": {
+    "strategy": "tdd",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_ci_tests.py"
+      ],
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_codex_context.py"
+      ]
+    ],
+    "protected_tests": [
+      "tests/test_ci_tests.py"
+    ],
+    "mutation": {
+      "enabled": false,
+      "command": [],
+      "reason": "Activar solo si hay lógica crítica y herramienta existente."
+    },
+    "fitness": {
+      "enabled": false,
+      "max_params": 4,
+      "max_complexity": 10,
+      "max_lines": 250
+    }
+  }
+}

@@ -9,6 +9,10 @@ Desde la raíz, ejecuta `python .microharness/sdd.py doctor`. Consulta
 [contexto](../../../docs/AGENT.md), [arquitectura](../../../docs/arquitectura.md),
 [convenciones](../../../docs/convenciones.md), [contrato](../../../docs/especificaciones.md)
 y [.microharness/memory.json](../../../.microharness/memory.json).
+El líder de MicroSDD coordina el trabajo. Si también se usa CodeConductor,
+reutiliza la ficha y la evidencia verificadas para el mismo candidato, alcance
+y configuración. Evita duplicar fases. Conserva las puertas de ambos contratos
+y repite la verificación afectada cuando cambie el candidato.
 Reutiliza las secciones vigentes ya leídas. Para una consulta de solo lectura,
 responde sin crear tareas ni modificar el estado.
 

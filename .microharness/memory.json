@@ -47,6 +47,15 @@
         "for_task": "benchmark-seguro",
         "for_phase": "spec",
         "used_at": "2026-12-16T03:45:46+00:00"
+      },
+      {
+        "at": "2026-12-16T04:10:13+00:00",
+        "fact": "Apruebo la ruta, el plan y la especificación ci-contexto",
+        "evidence": "Confirmación expresa de lgzarturo en Codex para las fases 6–8",
+        "id": "n5",
+        "for_task": "ci-contexto",
+        "for_phase": "spec",
+        "used_at": "2026-12-16T04:10:25+00:00"
       }
     ],
     "decisions": [],
@@ -398,6 +407,105 @@
       },
       "sealed_assertions": {
         "tests/test_benchmark_pending.py": 11
+      }
+    },
+    "ci-contexto": {
+      "approvals": {
+        "spec": {
+          "by": "lgzarturo",
+          "evidence": "@note:n5",
+          "at": "2026-12-16T04:10:25+00:00",
+          "fingerprint": "7c73f71d4807e215942029101e1bf1c99c1b58332b9bb83c81a647a52bd9eee8"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Cierre autónomo conforme a aprobación n5 y revisión independiente. Fusión condicionada a suites completas en GitHub.",
+          "at": "2026-12-16T04:30:03+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/ci-contexto/testigo.md",
+        "sha256": "f8e38a251f977a0927708416c6ed13a83ae0964e189cff2f5bc34b3e2cce9e41",
+        "at": "2026-12-16T04:30:03+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_ci_tests.py": "f43b066a20c5bf95751da7ddf2273c44ae5e197f2d94188cda4798899a8fef9b"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "d95e56a234a7987bec716eaed41f6e6081c7835afd9fbcc0877b585a470b0a0d",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-16T04:10:25+00:00",
+        "allowed_paths": [
+          ".github/workflows/tests.yml",
+          ".github/workflows/bench-baseline.yml",
+          ".github/dependabot.yml",
+          "assets/ci-matrix-windows.yml",
+          "scripts/ci_tests.py",
+          "tests/test_ci_tests.py",
+          "tests/test_codex_context.py",
+          "AGENTS.md",
+          ".agents/skills/microsdd/SKILL.md",
+          "README.md",
+          "CHANGELOG.md"
+        ],
+        "files": {
+          ".agents/skills/microsdd/SKILL.md": "3fcae915f0d591e1203016887ce290db1c01ea94fb6a577fab6b3faa279af8c3",
+          ".github/workflows/bench-baseline.yml": "ce66a6a59871c04a5cb02a3172506409033b4b5e97754e42691b602cc9ee8973",
+          ".github/workflows/tests.yml": "bc699a7e871df5f12f2094526f3c3513b365afab47c496d1e0253ca18bbb4728",
+          "AGENTS.md": "7591e39397ac30aab73e3213482bee986b1ba5fd381ec1afab3d369d15d29f3d",
+          "CHANGELOG.md": "2808cc31e10eea93368c23a0f22f671ce6dfb16b1f0ca04f657026ea3ad952af",
+          "README.md": "8314f617baf5ab9c70df0808a6ae610885a4f986edad749ff7dfcd4d1c8c3670",
+          "assets/ci-matrix-windows.yml": "2ce678efee95a21cd612d9766a1177ba5285641c890db1c962c234b0f0c7d44f",
+          "tests/test_codex_context.py": "1d7c013a5a41602037be5530a3762399a32f4f04c069cf76a891dea5dea638a8"
+        },
+        "digest": "f8ad5667c09f716cd1d708f2ed77db01cbd6707aed3dc7a381e7ad29953cb17a"
+      },
+      "events": [
+        {
+          "at": "2026-12-16T04:07:02+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-16T04:10:25+00:00",
+          "event": "aprobación_spec",
+          "by": "lgzarturo"
+        },
+        {
+          "at": "2026-12-16T04:10:49+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "Fallo inicial registrado antes de crear scripts.ci_tests.",
+          "files": [
+            "tests/test_ci_tests.py"
+          ]
+        },
+        {
+          "at": "2026-12-16T04:29:04+00:00",
+          "event": "verificación",
+          "fingerprint": "d95e56a234a7987bec716eaed41f6e6081c7835afd9fbcc0877b585a470b0a0d"
+        },
+        {
+          "at": "2026-12-16T04:30:03+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "Revisión independiente secure_review aprobada, sin veto. 8 pruebas verdes, inventario de 626 casos en 37 módulos verificado. Comparación completa pendiente en la CI del PR."
+        },
+        {
+          "at": "2026-12-16T04:30:03+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "d95e56a234a7987bec716eaed41f6e6081c7835afd9fbcc0877b585a470b0a0d",
+        "at": "2026-12-16T04:29:04+00:00",
+        "deterministic_env": true
+      },
+      "sealed_assertions": {
+        "tests/test_ci_tests.py": 8
       }
     }
   }
