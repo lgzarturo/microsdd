@@ -38,6 +38,15 @@
         "for_task": "actions-node24",
         "for_phase": "spec",
         "used_at": "2026-12-16T00:05:05+00:00"
+      },
+      {
+        "at": "2026-12-16T03:45:38+00:00",
+        "fact": "Apruebo la ruta, el plan y la especificación benchmark-seguro",
+        "evidence": "Confirmación expresa del usuario lgzarturo en Codex para las fases 1–5",
+        "id": "n4",
+        "for_task": "benchmark-seguro",
+        "for_phase": "spec",
+        "used_at": "2026-12-16T03:45:46+00:00"
       }
     ],
     "decisions": [],
@@ -301,6 +310,94 @@
       },
       "sealed_assertions": {
         "tests/test_actions_node24.py": 4
+      }
+    },
+    "benchmark-seguro": {
+      "approvals": {
+        "spec": {
+          "by": "lgzarturo",
+          "evidence": "@note:n4",
+          "at": "2026-12-16T03:45:46+00:00",
+          "fingerprint": "be02927aeb5e6a5d0f1bad3227c004e75fe11ef034d6996a50d344f49bc030ea"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Cierre autónomo conforme a aprobación n4 y revisión independiente favorable.",
+          "at": "2026-12-16T03:48:02+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/benchmark-seguro/testigo.md",
+        "sha256": "bdfc070d52f16f4ba490cbcbff5ae4ba7a7f9f24f35af47321e5b9f73c5ae832",
+        "at": "2026-12-16T03:48:02+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_benchmark_pending.py": "1fcb7b2c5877098ca62ddc74be8b2d7668481f5309c34fb512485bfcd306e9f5"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "8674db1aee9b31470554586a4f93f2e30cb8b5b6a296b01e5fca9deeb17956ad",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-16T03:45:46+00:00",
+        "allowed_paths": [
+          ".github/workflows/bench-baseline.yml",
+          "scripts/benchmark_pending.py",
+          "tests/test_benchmark_pending.py",
+          "README.md",
+          "CHANGELOG.md"
+        ],
+        "files": {
+          ".github/workflows/bench-baseline.yml": "6f06ce49260008fbfbdefe7bb4638e641f18bed3287491800d57f84cb3cc7d38",
+          "CHANGELOG.md": "a2a89f30b7e339a484badb8ea2bb25a32a028252b9ba60e10746a2ef34dc3f93",
+          "README.md": "c8b1097988deece4fc51cb958c58eb05a64f62bc99a66a6c75572b2fe4bc25d4"
+        },
+        "digest": "7238c207be84e471f58b500141f252896a12b90d2d167aad72bceda647e1b4ae"
+      },
+      "events": [
+        {
+          "at": "2026-12-16T03:43:04+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-16T03:45:46+00:00",
+          "event": "aprobación_spec",
+          "by": "lgzarturo"
+        },
+        {
+          "at": "2026-12-16T03:46:05+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "Fallo inicial por ausencia del módulo benchmark_pending antes de implementar.",
+          "files": [
+            "tests/test_benchmark_pending.py"
+          ]
+        },
+        {
+          "at": "2026-12-16T03:46:52+00:00",
+          "event": "verificación",
+          "fingerprint": "8674db1aee9b31470554586a4f93f2e30cb8b5b6a296b01e5fca9deeb17956ad"
+        },
+        {
+          "at": "2026-12-16T03:48:01+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "Revisor independiente secure_review sin veto. AC-01, seis pruebas, cero pendientes, aislamiento de clave y recibo verificados."
+        },
+        {
+          "at": "2026-12-16T03:48:02+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "8674db1aee9b31470554586a4f93f2e30cb8b5b6a296b01e5fca9deeb17956ad",
+        "at": "2026-12-16T03:46:52+00:00",
+        "deterministic_env": true
+      },
+      "sealed_assertions": {
+        "tests/test_benchmark_pending.py": 11
       }
     }
   }

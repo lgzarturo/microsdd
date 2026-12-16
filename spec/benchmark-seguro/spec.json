@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "id": "benchmark-seguro",
+  "title": "Aislar la clave de OpenRouter y validar avances del benchmark",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 3,
+  "method": {
+    "primary": "SDD",
+    "optional": [],
+    "notes": ""
+  },
+  "scope": {
+    "allowed_paths": [
+      ".github/workflows/bench-baseline.yml",
+      "scripts/benchmark_pending.py",
+      "tests/test_benchmark_pending.py",
+      "README.md",
+      "CHANGELOG.md"
+    ],
+    "excluded": []
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01"
+    ],
+    "preconditions": [],
+    "open_questions": []
+  },
+  "testing": {
+    "strategy": "tdd",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_benchmark_pending.py"
+      ]
+    ],
+    "protected_tests": [
+      "tests/test_benchmark_pending.py"
+    ],
+    "mutation": {
+      "enabled": false,
+      "command": [],
+      "reason": "Activar solo si hay lógica crítica y herramienta existente."
+    },
+    "fitness": {
+      "enabled": false,
+      "max_params": 4,
+      "max_complexity": 10,
+      "max_lines": 250
+    }
+  }
+}
