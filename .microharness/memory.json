@@ -29,6 +29,15 @@
         "for_task": "codex-contexto-minimo",
         "for_phase": "spec",
         "used_at": "2026-12-15T23:43:07+00:00"
+      },
+      {
+        "at": "2026-12-16T00:04:47+00:00",
+        "fact": "Apruebo el plan y la especificación actions-node24. Implementa los cambios, crea el PR y si todas las validaciones pasan haz merge.",
+        "evidence": "Confirmación explícita de lgzarturo en Codex para actions-node24",
+        "id": "n3",
+        "for_task": "actions-node24",
+        "for_phase": "spec",
+        "used_at": "2026-12-16T00:05:05+00:00"
       }
     ],
     "decisions": [],
@@ -205,6 +214,93 @@
       },
       "sealed_assertions": {
         "tests/test_codex_context.py": 6
+      }
+    },
+    "actions-node24": {
+      "approvals": {
+        "spec": {
+          "by": "lgzarturo",
+          "evidence": "@note:n3",
+          "at": "2026-12-16T00:05:05+00:00",
+          "fingerprint": "f44c35c91aaed717a4fde9d37b89840c9167a565efbed8fbce654c4822e92f94"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Cierre de implementación bajo autorización n3 y revisión independiente aprobada. Fusión condicionada a CI y ausencia del aviso.",
+          "at": "2026-12-16T00:06:13+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/actions-node24/testigo.md",
+        "sha256": "aac17130d7e10e4a3d8cc9bb51aa3c8c815cafc7aad785fd261a97377ffda299",
+        "at": "2026-12-16T00:06:13+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_actions_node24.py": "d8f000ea06f683a056f1b09719f3717c44f729736149ec1b17ac5b9622b2bf44"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "3c5ea9d7c0fe1cae31d238e1ce99c4e26c164a3b2ffc035cc0a3ad44326689c6",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-16T00:05:06+00:00",
+        "allowed_paths": [
+          ".github/workflows/tests.yml",
+          ".github/workflows/bench-baseline.yml",
+          "assets/ci-matrix-windows.yml",
+          "tests/test_actions_node24.py"
+        ],
+        "files": {
+          ".github/workflows/bench-baseline.yml": "ae4893358fa273a3b02279aa8ba871afed9aaeaab1aee2aee03abbf1f9fc8d3f",
+          ".github/workflows/tests.yml": "638671c4d70565a9f2f66328d7a30105f8c9cb951c28a9911106c1a424d03a92",
+          "assets/ci-matrix-windows.yml": "b7476a14bcda0f3d298cb311e51629e392502a5c7ec848bc76bcba2fceb73584"
+        },
+        "digest": "c7e155230b7dc016a7b7f3f460a860ed07e14d38d03686d7b93843af0bc4726c"
+      },
+      "events": [
+        {
+          "at": "2026-12-15T23:52:03+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-16T00:05:06+00:00",
+          "event": "aprobación_spec",
+          "by": "lgzarturo"
+        },
+        {
+          "at": "2026-12-16T00:05:06+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "Fallo previo en las referencias antiguas y en la versión de Node del benchmark.",
+          "files": [
+            "tests/test_actions_node24.py"
+          ]
+        },
+        {
+          "at": "2026-12-16T00:05:22+00:00",
+          "event": "verificación",
+          "fingerprint": "3c5ea9d7c0fe1cae31d238e1ce99c4e26c164a3b2ffc035cc0a3ad44326689c6"
+        },
+        {
+          "at": "2026-12-16T00:06:12+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "Revisor independiente node24review: cinco SHA oficiales y node24 verificados, dos pruebas verdes, sello vigente, sin veto de seguridad. CI del PR obligatoria antes del merge."
+        },
+        {
+          "at": "2026-12-16T00:06:13+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "3c5ea9d7c0fe1cae31d238e1ce99c4e26c164a3b2ffc035cc0a3ad44326689c6",
+        "at": "2026-12-16T00:05:22+00:00",
+        "deterministic_env": true
+      },
+      "sealed_assertions": {
+        "tests/test_actions_node24.py": 4
       }
     }
   }
