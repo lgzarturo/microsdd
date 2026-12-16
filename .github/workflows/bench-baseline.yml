@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
+    timeout-minutes: 5
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
