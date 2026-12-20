@@ -30,6 +30,7 @@ class FlowHandoffTests(Phase1RepoBase):
         spec = sdd.load(folder / 'spec.json')
         spec['operation'] = {'restrictions': ['checkout actual', 'sin commit']}
         sdd.dump(folder / 'spec.json', spec)
+        (self.root / '.gitignore').write_text('__pycache__/\n', encoding='utf-8')
         self._commit()
         return folder
 

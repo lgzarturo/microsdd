@@ -101,11 +101,26 @@
         "for_task": "release-v1-10-0",
         "for_phase": "spec",
         "used_at": "2026-12-20T09:38:53+00:00"
+      },
+      {
+        "at": "2026-12-20T10:03:29+00:00",
+        "fact": "El programador aprueba la especificación ci-fixture-handoff y autoriza expresamente la edición de la preparación del fixture sellado tests/test_flow_handoff.py y su nuevo sello bajo esta tarea.",
+        "evidence": "Respuesta \"si\" a la solicitud explícita de aprobación de spec, edición del sello histórico e implementación.",
+        "id": "n11",
+        "for_task": "ci-fixture-handoff",
+        "for_phase": "spec",
+        "used_at": "2026-12-20T10:03:32+00:00"
       }
     ],
     "decisions": [],
     "progress": [],
-    "discoveries": []
+    "discoveries": [
+      {
+        "at": "2026-12-20T10:07:38+00:00",
+        "text": "La huella de ejecución incluye MUSE_TOOL_USE_ID, CLAUDE_CODE_TOOL_USE_ID y TRACEPARENT, que cambian en cada invocación del agente; la verificación nunca queda vigente entre invocaciones CLI separadas y review APROBADO se bloquea. Mitigación usada en ci-fixture-handoff: invocar el CLI con env -u de esas tres variables. Corrección pendiente: ampliar el conjunto volátil en verification_identity en una tarea futura.",
+        "evidence": "diff de env entre dos shells; handoff desactualizada tras check verde y vigente tras depurar; check --run estable dentro de un proceso."
+      }
+    ]
   },
   "tasks": {
     "release-v1-9-0": {
@@ -908,6 +923,117 @@
         "log": "/tmp/microsdd-verificacion-7q775hk6.log"
       },
       "review_base": "74539b212ba84554be64963f038bd6913947e7fa"
+    },
+    "ci-fixture-handoff": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n11",
+          "at": "2026-12-20T10:03:32+00:00",
+          "fingerprint": "a829d820aee995b7ec560f5121f90ece90352ba18adab4634633172fb5d45fc3",
+          "checkout": "/home/algforge/work/microsdd"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Dictamen independiente APROBADO vigente; verificación completa 639 OK reutilizada en el mismo entorno; cambio +1 línea con sello registrado.",
+          "at": "2026-12-20T10:10:12+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/ci-fixture-handoff/testigo.md",
+        "sha256": "d594f58f295ff28ad1e78d051ecc0cfa831bdb4e961f560a72fb8a9c4714284f",
+        "at": "2026-12-20T10:10:12+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_flow_handoff.py": "e40b033f0d0fe9171812a7c1d73c942ef1d62b7f328a9fa9817be1e403f52017"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "979ee0a4382fa992097715acde567d797edcf5ab596ca18839e2e8245e18a2d5",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-20T10:03:32+00:00",
+        "allowed_paths": [
+          "tests/test_flow_handoff.py"
+        ],
+        "files": {
+          "tests/test_flow_handoff.py": "c232ff0aa43162f49d100afe731674e6dc7cf054def4b30cf5f28be3e8e8f5e8"
+        },
+        "digest": "bd2f1cd4dc3734fe0b9d7232f4627867324e343d0618622e268826735f461482"
+      },
+      "events": [
+        {
+          "at": "2026-12-20T09:53:31+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-20T10:03:32+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-12-20T10:04:03+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "GREEN focalizado 4/4 con exclusiones vacías y bytecode habilitado; edición de la preparación autorizada por el Programador en la aprobación de spec.",
+          "files": [
+            "tests/test_flow_handoff.py"
+          ]
+        },
+        {
+          "event": "verificación",
+          "fingerprint": "979ee0a4382fa992097715acde567d797edcf5ab596ca18839e2e8245e18a2d5",
+          "spec_fingerprint": "a829d820aee995b7ec560f5121f90ece90352ba18adab4634633172fb5d45fc3",
+          "base": "7d2b9dfcd98f8eb9cd2d82aa7058148aba651b76",
+          "execution": "5b969e43c1b4cd9bd0bdf8f9acfed81dd230c1dd8a0cf7a1d526f81a11963a8e",
+          "deterministic_env": true,
+          "at": "2026-12-20T10:05:08+00:00",
+          "passed": true,
+          "log": "/tmp/muse-613575b93abe/microsdd-verificacion-7ylpbwe2.log"
+        },
+        {
+          "event": "verificación",
+          "fingerprint": "979ee0a4382fa992097715acde567d797edcf5ab596ca18839e2e8245e18a2d5",
+          "spec_fingerprint": "a829d820aee995b7ec560f5121f90ece90352ba18adab4634633172fb5d45fc3",
+          "base": "7d2b9dfcd98f8eb9cd2d82aa7058148aba651b76",
+          "execution": "25b392414fcfbbdf44643d57e24f64849ad28c28f61a76b9ec947a18a753b678",
+          "deterministic_env": true,
+          "at": "2026-12-20T10:07:24+00:00",
+          "passed": true,
+          "log": "/tmp/muse-613575b93abe/microsdd-verificacion-0urdyypo.log"
+        },
+        {
+          "at": "2026-12-20T10:10:08+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "Revisor independiente: APROBADO. Alcance +1 línea en seed de test_flow_handoff.py (blobs 9b60c2a-a0ef4f0); aserciones 19=19; sello e40b033f-2017 registrado en esta tarea; históricos intactos (8 tareas previas byte-idénticas); verificación 639 OK vigente; arnés sin cambios; caso de deriva y comandos intactos.",
+          "fingerprint": "979ee0a4382fa992097715acde567d797edcf5ab596ca18839e2e8245e18a2d5",
+          "spec_fingerprint": "a829d820aee995b7ec560f5121f90ece90352ba18adab4634633172fb5d45fc3",
+          "base": "7d2b9dfcd98f8eb9cd2d82aa7058148aba651b76",
+          "execution": "25b392414fcfbbdf44643d57e24f64849ad28c28f61a76b9ec947a18a753b678",
+          "deterministic_env": true
+        },
+        {
+          "at": "2026-12-20T10:10:12+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "979ee0a4382fa992097715acde567d797edcf5ab596ca18839e2e8245e18a2d5",
+        "spec_fingerprint": "a829d820aee995b7ec560f5121f90ece90352ba18adab4634633172fb5d45fc3",
+        "base": "7d2b9dfcd98f8eb9cd2d82aa7058148aba651b76",
+        "execution": "25b392414fcfbbdf44643d57e24f64849ad28c28f61a76b9ec947a18a753b678",
+        "deterministic_env": true,
+        "at": "2026-12-20T10:07:24+00:00",
+        "passed": true,
+        "log": "/tmp/muse-613575b93abe/microsdd-verificacion-0urdyypo.log"
+      },
+      "sealed_assertions": {
+        "tests/test_flow_handoff.py": 19
+      },
+      "review_base": "7d2b9dfcd98f8eb9cd2d82aa7058148aba651b76"
     }
   }
 }

@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "ci-fixture-handoff",
+  "title": "Aislar el bytecode del fixture de handoff en CI",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 2,
+  "operation": {
+    "restrictions": [
+      "Editar solo la preparación del repositorio temporal en tests/test_flow_handoff.py, previa autorización humana explícita por el sello histórico.",
+      "Conservar todas las aserciones y registrar el nuevo sello en esta tarea.",
+      "Publicar el commit correctivo separado en main por avance rápido y esperar CI Ubuntu y Windows de su SHA antes del tag y release v1.10.0."
+    ]
+  },
+  "method": {
+    "primary": "SDD",
+    "optional": [],
+    "notes": ""
+  },
+  "scope": {
+    "allowed_paths": [
+      "tests/test_flow_handoff.py"
+    ],
+    "excluded": []
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01",
+      "AC-02",
+      "AC-03"
+    ],
+    "preconditions": [
+      "main contiene el candidato v1.10.0 en 7d2b9df, con CI fallida y sin tag o GitHub Release publicados.",
+      "El programador autoriza expresamente la edición de la preparación del archivo sellado y su sello bajo esta tarea."
+    ],
+    "open_questions": []
+  },
+  "testing": {
+    "strategy": "tdd",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests"
+      ]
+    ],
+    "protected_tests": [
+      "tests/test_flow_handoff.py"
+    ],
+    "mutation": {
+      "enabled": false,
+      "command": [],
+      "reason": "El cambio se limita a preparar el repositorio temporal de una suite existente."
+    },
+    "fitness": {
+      "enabled": false,
+      "max_params": 4,
+      "max_complexity": 10,
+      "max_lines": 250
+    }
+  }
+}
