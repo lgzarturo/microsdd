@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "id": "release-v1-10-0",
+  "title": "Publicación de MicroSDD v1.10.0",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 2,
+  "operation": {
+    "restrictions": [
+      "Usar el checkout actual de main y el remoto origin del repositorio lgzarturo/microsdd.",
+      "Retirar solo la protección efectiva de main y conservar las reglas de otras ramas.",
+      "Validar CI de Ubuntu y Windows para el SHA de release en main antes de publicar el tag y el GitHub Release.",
+      "Publicar main y v1.10.0 con pushes explícitos, sin fuerza y sin empujar otros tags."
+    ]
+  },
+  "method": {
+    "primary": "SDD",
+    "optional": [],
+    "notes": ""
+  },
+  "scope": {
+    "allowed_paths": [
+      ".microharness/metrics.py",
+      ".microharness/sdd.py",
+      "CHANGELOG.md",
+      "assets/proceso-versionado.md",
+      "docs/AGENT.md",
+      "pyproject.toml",
+      "tests/test_model_profiles.py",
+      "tests/test_sdd.py",
+      "uv.lock"
+    ],
+    "excluded": []
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01",
+      "AC-02",
+      "AC-03",
+      "AC-04",
+      "AC-05"
+    ],
+    "preconditions": [
+      "La rama main local contiene la auditoría 476d17a y la implementación 768853d, con árbol limpio salvo la spec y los registros del arnés.",
+      "El último tag final es v1.9.0. release propose propone 1.10.0. Confirmar que v1.10.0 y el GitHub Release aún no existen.",
+      "El programador aprueba la spec y versión y autoriza los pasos Git y GitHub descritos. La identidad ejecutora cuenta con los permisos efectivos requeridos."
+    ],
+    "open_questions": []
+  },
+  "testing": {
+    "strategy": "after",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests"
+      ]
+    ],
+    "protected_tests": [],
+    "mutation": {
+      "enabled": false,
+      "command": [],
+      "reason": "Cambian metadatos de versión, documentación y expectativas versionadas."
+    },
+    "fitness": {
+      "enabled": false,
+      "max_params": 4,
+      "max_complexity": 10,
+      "max_lines": 250
+    }
+  }
+}

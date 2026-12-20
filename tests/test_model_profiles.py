@@ -193,10 +193,10 @@ class InstallerRuntimeTests(unittest.TestCase):
 
 
 class VersionBumpTests(unittest.TestCase):
-    def test_version_is_1_9_0(self):
-        self.assertEqual(sdd.__version__, '1.9.0')
+    def test_version_is_1_10_0(self):
+        self.assertEqual(sdd.__version__, '1.10.0')
         pyproject = (REPO / 'pyproject.toml').read_text(encoding='utf-8')
-        self.assertIn('version = "1.9.0"', pyproject)
+        self.assertIn('version = "1.10.0"', pyproject)
 
 
 if __name__ == '__main__':

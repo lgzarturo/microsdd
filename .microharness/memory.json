@@ -92,6 +92,15 @@
         "for_task": "mejoras-flujo-microsdd",
         "for_phase": "spec",
         "used_at": "2026-12-20T09:26:12+00:00"
+      },
+      {
+        "at": "2026-12-20T09:38:50+00:00",
+        "fact": "Aprobación humana de la especificación de publicación v1.10.0",
+        "evidence": "Apruebo la especificación release-v1-10-0",
+        "id": "n10",
+        "for_task": "release-v1-10-0",
+        "for_phase": "spec",
+        "used_at": "2026-12-20T09:38:53+00:00"
       }
     ],
     "decisions": [],
@@ -797,6 +806,108 @@
         "tests/test_phase5_agnostic_harness.py": 87
       },
       "review_base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf"
+    },
+    "release-v1-10-0": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n10",
+          "at": "2026-12-20T09:38:53+00:00",
+          "fingerprint": "25fdf4a0af7bc6d4705764aca1dcb3362afbcb4cd5ea564be55d755257136020",
+          "checkout": "/home/algforge/work/microsdd"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Candidato local de v1.10.0 verificado con suite completa y dictamen independiente APROBADO. Cierre bajo la especificación @note:n10; CI remota y publicación siguen el plan aprobado.",
+          "at": "2026-12-20T09:46:56+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/release-v1-10-0/testigo.md",
+        "sha256": "84747b94d5e4f2a2f7159bdd18d0deab453441fe66eb6d09114ffd8ac61c2df0",
+        "at": "2026-12-20T09:46:56+00:00"
+      },
+      "sealed_tests": {},
+      "review": "APROBADO",
+      "review_fingerprint": "059089a23304ba6450fb73f3404382ce1349dd17e73adac5906d2fa97771f298",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-20T09:38:53+00:00",
+        "allowed_paths": [
+          ".microharness/metrics.py",
+          ".microharness/sdd.py",
+          "CHANGELOG.md",
+          "assets/proceso-versionado.md",
+          "docs/AGENT.md",
+          "pyproject.toml",
+          "tests/test_model_profiles.py",
+          "tests/test_sdd.py",
+          "uv.lock"
+        ],
+        "files": {
+          ".microharness/metrics.py": "abd99459c102a788b93ed3c3d081bb8aed9da8b1d269eaa14a19fe576e490da8",
+          ".microharness/sdd.py": "7be7b33db1dad00705382dba4ad20074bbabe899d618d3f04178b4cee4728b79",
+          "CHANGELOG.md": "11f63ecdbb37a0d8d38fbd2b210fb3fe1008dc86dd8a2e3a1b9afbe366a6b908",
+          "assets/proceso-versionado.md": "5af68f771916234642029461b56f551b3e0a6a9c3c70af5d285b5837e6a6411b",
+          "docs/AGENT.md": "3003f7104bae8a09e524ec67d4a3f7ffb8c8d98e03608b7679b2b195216a0421",
+          "pyproject.toml": "23e4adc37653be2f74196d8935f91631358449eb032c5f9630892c4021e458fb",
+          "tests/test_model_profiles.py": "ca322593376f5483e5c4e672a576cfd00d3b38e70f99812758a26d7fdc539b65",
+          "tests/test_sdd.py": "91cd25a9cddfd4d0f6c0e7b823f4dd52b13d2e49887923c17b15dc2b4acf75a7",
+          "uv.lock": "d5cef2d82c5d6704b1736c58b38922b13ec3de03b91c5a1ffef0d379408d54d4"
+        },
+        "digest": "8069ae7df00f82ded4d33c4fdc526870ebc71ebbdf5132c602e60d641525a938"
+      },
+      "events": [
+        {
+          "at": "2026-12-20T09:36:05+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-20T09:38:53+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "event": "verificación",
+          "fingerprint": "059089a23304ba6450fb73f3404382ce1349dd17e73adac5906d2fa97771f298",
+          "spec_fingerprint": "25fdf4a0af7bc6d4705764aca1dcb3362afbcb4cd5ea564be55d755257136020",
+          "base": "74539b212ba84554be64963f038bd6913947e7fa",
+          "execution": "f8d5a93b6421c3b59328118cab1c0552ede952b5ed787e0b70bbc50845feb302",
+          "deterministic_env": true,
+          "at": "2026-12-20T09:46:10+00:00",
+          "passed": true,
+          "log": "/tmp/microsdd-verificacion-7q775hk6.log"
+        },
+        {
+          "at": "2026-12-20T09:46:52+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "El revisor independiente aprobó el candidato local 059089a23304: bump, changelog, documentación, lockfile y expectativas alineados. Suite de 639 pruebas, 4 omitidas. Las operaciones de CI y publicación se verifican después del cierre local.",
+          "fingerprint": "059089a23304ba6450fb73f3404382ce1349dd17e73adac5906d2fa97771f298",
+          "spec_fingerprint": "25fdf4a0af7bc6d4705764aca1dcb3362afbcb4cd5ea564be55d755257136020",
+          "base": "74539b212ba84554be64963f038bd6913947e7fa",
+          "execution": "f8d5a93b6421c3b59328118cab1c0552ede952b5ed787e0b70bbc50845feb302",
+          "deterministic_env": true
+        },
+        {
+          "at": "2026-12-20T09:46:56+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "059089a23304ba6450fb73f3404382ce1349dd17e73adac5906d2fa97771f298",
+        "spec_fingerprint": "25fdf4a0af7bc6d4705764aca1dcb3362afbcb4cd5ea564be55d755257136020",
+        "base": "74539b212ba84554be64963f038bd6913947e7fa",
+        "execution": "f8d5a93b6421c3b59328118cab1c0552ede952b5ed787e0b70bbc50845feb302",
+        "deterministic_env": true,
+        "at": "2026-12-20T09:46:10+00:00",
+        "passed": true,
+        "log": "/tmp/microsdd-verificacion-7q775hk6.log"
+      },
+      "review_base": "74539b212ba84554be64963f038bd6913947e7fa"
     }
   }
 }
