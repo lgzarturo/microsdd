@@ -18,7 +18,7 @@ NOTE_EVIDENCE_CMD_RE = re.compile(r'--evidence\s+@note:[a-zA-Z0-9_-]+')
 GATED_SUBCOMMANDS = ('approve', 'seal', 'allow-test-command')
 SDD_ALLOWED = (
     'init', 'new', 'check', 'review', 'commit-check', 'note', 'release',
-    'correct', 'corrections', 'doctor', 'detect', 'lint', 'guard', 'symbols',
+    'correct', 'corrections', 'doctor', 'detect', 'lint', 'guard', 'symbols', 'handoff', 'retry',
     '--version', '--help',
 )
 LAUNCHERS = (
@@ -56,7 +56,7 @@ REVIEWER_SDD_CHECK_RE = re.compile(
     r'|cmd /c \.microharness/python\.cmd'
     r'|(?:pwsh|powershell) -File \.microharness/python\.ps1'
     r'|uv run --no-project(?: --quiet)?(?: --python (?:\'>=3\.[0-9]+\'|">=3\.[0-9]+"|3\.[0-9]+))?'
-    r') \.microharness/sdd\.py check [a-z][a-z0-9-]* --run$'
+    r') \.microharness/sdd\.py (?:check [a-z][a-z0-9-]* --run|handoff [a-z][a-z0-9-]*)$'
 )
 REVIEWER_GIT_RE = re.compile(
     r'git (diff|status)(?: (?!'
@@ -109,7 +109,7 @@ def msg_protected() -> str:
     return ('Comando denegado: menciona microharness, memory.json o sdd.py fuera de las formas '
             'permitidas (lanzador admitido + .microharness/sdd.py con init, new, check, review, '
             f'commit-check, note, release, correct, corrections, doctor, detect, lint, guard, '
-            f'symbols, --version o --help; {version_hint}; '
+            f'symbols, handoff, retry, --version o --help; {version_hint}; '
             'git add|diff|status|log|show|commit -m). '
             + msg_approve() + ' Lee la memoria con Read.')
 
@@ -814,6 +814,8 @@ def guard_segment(cmd: str, cwd: str | None = None, agent: str = '') -> str | No
                 if args and args[0] in GATED_SUBCOMMANDS:
                     return deny_or_allow_gated(cmd, cwd, agent, toks)
                 if args and args[0] in SDD_ALLOWED:
+                    if args[0] == 'retry' and agent != 'lider':
+                        return 'Solo el líder registra una pasada de corrección.'
                     if args[0] == 'lint' and '--apply' in args:
                         return ('lint init --apply solo lo ejecuta el humano en su terminal fuera de '
                                 'Claude Code; usa --dry-run para previsualizar.')

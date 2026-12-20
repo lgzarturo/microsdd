@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "id": "mejoras-flujo-microsdd",
+  "title": "Implementar las mejoras del flujo MicroSDD",
+  "state": "terminado",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_iterations": 3,
+  "method": {
+    "primary": "SDD",
+    "optional": [
+      "RDD"
+    ],
+    "notes": "Mantener los cambios dentro del recibo aprobado y aplicar las lentes RDD al candidato."
+  },
+  "scope": {
+    "allowed_paths": [
+      ".claude/agents/autor.md",
+      ".claude/agents/implementador.md",
+      ".claude/agents/lider.md",
+      ".claude/agents/revisor.md",
+      ".claude/skills/sdd/SKILL.md",
+      ".microharness/policy.py",
+      ".microharness/sdd.py",
+      "CLAUDE.md",
+      "README.md",
+      "assets/arnes-completo.md",
+      "assets/guia-skills-y-flujo.md",
+      "assets/proceso-versionado.md",
+      "docs/AGENT.md",
+      "docs/arquitectura.md",
+      "docs/especificaciones.md",
+      "src/microsdd/installer.py",
+      "tests/test_flow_handoff.py",
+      "tests/test_lease_autonomo.py",
+      "tests/test_phase1_performance.py",
+      "tests/test_phase5_agnostic_harness.py",
+      "tests/test_sdd.py"
+    ],
+    "excluded": []
+  },
+  "requirements": {
+    "acceptance_ids": [
+      "AC-01",
+      "AC-02",
+      "AC-03",
+      "AC-04",
+      "AC-05",
+      "AC-06"
+    ],
+    "preconditions": [
+      "La aprobación humana autoriza el alcance RDD de mantenimiento en el checkout actual de Codex, sujeto a los permisos efectivos.",
+      "La entrega es local, sin stage, commit, push ni publicación."
+    ],
+    "open_questions": []
+  },
+  "testing": {
+    "strategy": "tdd",
+    "commands": [
+      [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests"
+      ]
+    ],
+    "protected_tests": [
+      "tests/test_flow_handoff.py",
+      "tests/test_lease_autonomo.py",
+      "tests/test_phase1_performance.py",
+      "tests/test_phase5_agnostic_harness.py"
+    ],
+    "mutation": {
+      "enabled": false,
+      "command": [],
+      "reason": "La suite comprueba las transiciones con fixtures y subprocesos sin añadir dependencias."
+    },
+    "fitness": {
+      "enabled": false,
+      "max_params": 4,
+      "max_complexity": 10,
+      "max_lines": 250
+    }
+  }
+}

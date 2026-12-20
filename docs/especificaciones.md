@@ -13,14 +13,17 @@ Cada cambio se gestiona en una sola tarea `spec/<slug>/` con exactamente cuatro 
 ### Dos fases operativas
 
 1. **Fase 1 — Preparación, clarificación y única autorización humana**:
-   - `autor` redacta requisitos EARS (`WHEN`/`WHILE`/`IF` … `SHALL`/`THEN`), `AC-*` verificables, contratos deterministas en `plan.md` y pasos quirúrgicos; ante ambigüedades, las registra en `requirements.open_questions` (`blocking: true`) o con marcadores `[DUDA]` / `[SUPUESTO SIN CONFIRMAR]`.
+   - `lider` redacta cambios acotados o delega al `autor` cuando hay contratos o decisiones de diseño que reconstruir. La spec define EARS, `AC-*`, pasos, alcance y restricciones del programador en `operation.restrictions`. Las dudas bloqueantes se registran en `requirements.open_questions` o con marcadores explícitos.
    - `lider` resuelve con el humano toda duda bloqueante (registrando respuestas con `note --decision`) antes de solicitar aprobación.
-   - `sdd.py check <slug>` valida estructura, ausencia de dudas bloqueantes/marcadores sin resolver, runtime, skills, whitelist de runners y `docs/`.
+   - Quien redacta ejecuta `sdd.py check <slug>` una vez antes de presentar la spec. `approve spec` valida internamente y registra la identidad del checkout para nuevas aprobaciones.
    - El humano aprueba la spec en lenguaje natural. Con `agent_may_approve: true` (default), solo `lider` registra la cita (`note --fact … --for-task <slug> --for-phase spec`) y ejecuta `approve <slug> spec --by '<nombre>' --evidence @note:<id>`. Con `agent_may_approve: false`, el humano ejecuta `approve` en su terminal externa.
 2. **Fase 2 — Loop autónomo bajo lease** (hasta `max_iterations` ≤ 3):
-   - Con `agent_may_approve: true` y lease íntegro (`spec_fingerprint` sin cambios), `lider` coordina sin interrupciones: `implementador` (ODD/RDD) → `seal` autónomo si hay `testing.protected_tests` → `check <slug> --run` (escribe recibo `verification`) → `revisor` independiente → `review <slug> APROBADO|RECHAZADO` → con `APROBADO`, `approve <slug> close` autónomo y generación de `testigo.md`.
+   - Con `agent_may_approve: true` y lease íntegro, el líder coordina implementación, `seal` para pruebas protegidas y `check <slug> --run --compact`. El revisor independiente coteja el diff, los AC y el recibo vigente. El líder registra el dictamen con `review` y con `APROBADO` ejecuta `approve <slug> close` y comprueba `testigo.md`.
+   - Tras un fallo o rechazo, `retry <slug> --reason '<motivo>'` registra una corrección. El presupuesto es `max_iterations - 1` (una corrección en specs nuevas). ODD conserva su límite propio y comparte el presupuesto cuando abre una pasada. La vuelta a la puerta requiere un cambio relevante. Para causas transitorias resueltas, registra el cambio comprobable con `--transient`.
    - En modo estricto (`agent_may_approve: false`), `seal` y `approve close` requieren terminal humana con TTY fuera de Claude Code.
    - `allow-test-command` y la reducción de aserciones (`--for-phase seal-reduce`) siempre exigen autorización humana (`@note` o TTY).
+
+Para retomar usa `sdd.py handoff <slug>` en el checkout acordado. La vista de solo lectura indica el siguiente paso, recibo, revisión, restricciones y motivo de bloqueo. Las tareas cerradas entregan el testigo. Usa el checkout actual por defecto. Un conflicto concreto de aislamiento o una indicación del programador puede justificar un worktree. El cierre formal es independiente de las operaciones Git. Haz commit solo si la entrega lo autoriza y prepara el stage por rutas.
 
 ### Métodos y puertas de calidad
 

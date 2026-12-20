@@ -4,7 +4,7 @@
 
 | Ruta | Responsabilidad |
 | --- | --- |
-| `.microharness/sdd.py` | Controlador CLI sin dependencias: `init`, `new`, `check`, `approve`, `review`, `seal`, `note`, `allow-test-command`, `commit-check`, `release` (`propose`/`prepare`/`tag`), `correct`, `corrections`, `doctor`, `detect`, `lint`, `guard`, `symbols` (experimental). Valida specs, alcance, fitness opcional, memoria vs `HEAD`, perfiles/overrides de modelo y contrato de skills. |
+| `.microharness/sdd.py` | Controlador CLI sin dependencias: `init`, `new`, `check`, `approve`, `review`, `seal`, `note`, `retry`, `handoff`, `allow-test-command`, `commit-check`, `release`, `correct`, `corrections`, `doctor`, `detect`, `lint`, `guard`, `symbols`. Valida specs, alcance, fitness opcional, memoria frente a `HEAD`, perfiles y contrato de skills. |
 | `.microharness/paths.py` | Normalización y matching anclado a la raíz segmento a segmento (`normalized_rel`, `path_allowed`) con soporte `**` recursivo compartido entre `sdd.py` y `.microharness/policy.py`. |
 | `.microharness/runtime_meta.py` | Metadatos compartidos de runtime (`BUILTIN_PROFILES`, `AGENT_NAMES`, `ADAPTER_NAMES`, `detect_agent_env`, frontmatter YAML mínimo) consumidos por `sdd.py` y `installer.py`. |
 | `.microharness/validation.py` | Validación multi-stack (`validation.checks`, parsers ampliados de runners, higiene del diff, `max_lines` genérico y conteo de aserciones no Python). |

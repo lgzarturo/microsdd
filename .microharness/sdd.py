@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -321,6 +322,7 @@ INTEGRITY_FIELDS = (
     (('sealed_assertions',), ('sellado_tests',)),
     (('review',), ('revisión', 'aprobación_spec')),
     (('review_fingerprint',), ('revisión', 'aprobación_spec')),
+    (('review_base',), ('revisión', 'aprobación_spec')),
     (('verification',), ('verificación', 'aprobación_spec')),
     (('iterations',), ('revisión', 'aprobación_spec')),
     (('odd_retries',), ('reintento_odd', 'reintentos_agotados', 'aprobación_spec')),
@@ -991,7 +993,8 @@ def new(slug: str) -> None:
         'model': cfg['model'],
         'effort': cfg['effort'],
         **({'profile_status': 'experimental'} if cfg.get('profile_status') == 'experimental' else {}),
-        'max_iterations': 3,
+        'max_iterations': 2,
+        'operation': {'restrictions': []},
         'method': {'primary': 'SDD', 'optional': [], 'notes': ''},
         'scope': {'allowed_paths': [], 'excluded': []},
         'requirements': {'acceptance_ids': ['AC-01'], 'preconditions': [], 'open_questions': []},
@@ -1614,20 +1617,28 @@ def pending_rewrite_notes(slug: str) -> list[str]:
 
 
 @memory_lock()
-def record_verification(slug: str) -> None:
-    """Escribe el recibo de check --run; solo el arnés debe llamarlo."""
+def record_verification(slug: str, identity: dict | None = None, errors: list[str] | None = None,
+                        log: str | None = None) -> None:
+    """Registra el resultado comprobado por el arnés, sin exponer el entorno."""
+    _reject_if_memory_corrupt()
     path, spec, memory = task_files(slug)
     if spec.get('state') == 'terminado':
         return
-    if slug not in memory.get('tasks', {}):
-        raise ValueError(f'No existe memoria para la tarea {slug}')
-    fp = code_fingerprint(spec.get('scope', {}).get('allowed_paths', []))
-    det_env = bool(config().get('deterministic_env', DEFAULT_DETERMINISTIC_ENV))
-    memory['tasks'][slug]['verification'] = {'fingerprint': fp, 'at': now(), 'deterministic_env': det_env}
-    memory['tasks'][slug].setdefault('events', []).append({
-        'at': now(), 'event': 'verificación', 'fingerprint': fp,
-    })
+    current = verification_identity(path, spec, config())
+    if identity is not None and identity != current:
+        errors = [*(errors or []), 'La spec, el código o el entorno cambiaron durante la verificación.']
+    identity = current if identity is None else identity
+    result = {**identity, 'at': now(), 'passed': not errors}
+    if errors:
+        result['failure'] = ' '.join(errors[0].split())[:300]
+    if log:
+        result['log'] = log
+    task = memory['tasks'][slug]
+    task['verification'] = result
+    task['events'].append({'event': 'verificación', **result})
     dump(MEMORY, memory)
+    if identity != current:
+        raise ValueError(errors[-1])
 
 
 @memory_lock()
@@ -2249,6 +2260,50 @@ def _build_run_env(cfg: dict) -> dict[str, str] | None:
     return {**os.environ, **DETERMINISTIC_ENV_VARS}
 
 
+def _head() -> str | None:
+    if not _git_has_head():
+        return None
+    return git('rev-parse', 'HEAD').strip()
+
+
+def verification_identity(path: Path, spec: dict, cfg: dict, run_env: dict | None = None) -> dict:
+    env = run_env if run_env is not None else (_build_run_env(cfg) or dict(os.environ))
+    testing = spec.get('testing', {})
+    commands = list(testing.get('commands', []))
+    mutation = testing.get('mutation', {})
+    if mutation.get('enabled'):
+        commands.append(mutation.get('command'))
+    commands.extend(check.get('command') for check in spec.get('validation', {}).get('checks', []))
+    runners = {}
+    search_path = os.pathsep.join(str(ROOT / part) for part in env.get('PATH', os.defpath).split(os.pathsep))
+    for exe in {sys.executable, *(cmd[0] for cmd in commands if cmd)}:
+        name = sys.executable if exe in ('python', 'python3') else exe
+        resolved = shutil.which(name, path=search_path) if Path(name).name == name else None
+        candidate = (ROOT / (resolved or name)).resolve()
+        try:
+            info = candidate.stat()
+            runners[exe] = [str(candidate), info.st_size, info.st_mtime_ns]
+        except OSError:
+            runners[exe] = [str(candidate)]
+    volatile = {'PWD', 'OLDPWD', '_', 'SHLVL', 'CODEX_THREAD_ID', 'CODEX_TOOL_CALL_ID', 'CODEX_SESSION_ID',
+                'CLAUDE_CODE_SESSION_ID', 'CLAUDE_ENV_FILE'}
+    effective = {key: value for key, value in env.items() if key not in volatile}
+    context = (str(ROOT.resolve()), sys.version, runners, effective)
+    return {
+        'fingerprint': code_fingerprint(spec['scope']['allowed_paths']),
+        'spec_fingerprint': spec_fingerprint(path, spec),
+        'base': _head(),
+        'execution': hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest(),
+        'deterministic_env': cfg['deterministic_env'],
+    }
+
+
+def outside_scope(paths: list[str], patterns: list[str]) -> list[str]:
+    return [path for path in paths if path != 'CLAUDE.md'
+            and not path.startswith(('spec/', 'docs/', '.microharness/'))
+            and not path_allowed(path, patterns)]
+
+
 def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, dict, dict]:
     cfg = config()
     path, s, memory = task_files(slug)
@@ -2274,6 +2329,11 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
         errors.append(f'Effort inválido; usa uno de: {", ".join(EFFORTS)}')
     if type(s.get('max_iterations')) is not int or not 1 <= s['max_iterations'] <= 3:
         errors.append('max_iterations debe estar entre 1 y 3')
+    operation = s.get('operation', {})
+    restrictions = operation.get('restrictions', []) if isinstance(operation, dict) else None
+    if not isinstance(restrictions, list) or any(not isinstance(item, str) or not item.strip()
+                                                for item in restrictions):
+        errors.append('operation.restrictions debe ser una lista de restricciones no vacías')
     method = s.get('method', {})
     if method.get('primary') != 'SDD' or any(x not in ('RDD', 'ODD') for x in method.get('optional', [])):
         errors.append('SDD obligatorio; opcionales: RDD, ODD')
@@ -2354,6 +2414,8 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
                 errors.append('No consta aprobación humana de especificación')
             elif prior.get('fingerprint') != spec_fingerprint(path, s):
                 errors.append('Especificación alterada después de aprobación; se requiere reaprobación')
+            elif s['state'] == 'proceso' and prior.get('checkout') not in (None, str(ROOT.resolve())):
+                errors.append('Checkout incompatible con la aprobación de la spec; verifica el contrato local')
         if s.get('state') == 'terminado' and not task_memory.get('approvals', {}).get('close'):
             errors.append('No consta aprobación humana de cierre')
     if scope and patterns:
@@ -2362,11 +2424,7 @@ def _validate_static(slug: str, scope: bool = True) -> tuple[list[str], dict, di
         except RuntimeError as err:
             errors.append(str(err))
             changed = []
-        for filename in changed:
-            if filename.startswith(('spec/', 'docs/', '.microharness/')) or filename in ('CLAUDE.md',):
-                continue
-            if not path_allowed(filename, patterns):
-                errors.append(f'Archivo modificado fuera de scope: {filename}')
+        errors.extend(f'Archivo modificado fuera de scope: {filename}' for filename in outside_scope(changed, patterns))
         val_cfg = s.get('validation') if isinstance(s.get('validation'), dict) else {}
         if s.get('state') != 'terminado' and val_cfg.get('diff_hygiene', True) is True:
             errors.extend(_val.diff_hygiene_errors(ROOT, changed, patterns, path_allowed))
@@ -2390,7 +2448,26 @@ def _exec_quality_check(item: tuple[list[str], bool, dict[str, str] | None]):
         return cmd, is_gofmt_l, None, err
 
 
-def _run_validation_checks(spec: dict, run_env: dict[str, str] | None) -> list[str]:
+def _report_output(outcome, logs: list[bytes] | None, failed: bool) -> None:
+    if logs is None:
+        echo(outcome.stdout, sys.stdout)
+        echo(outcome.stderr, sys.stderr)
+        return
+    title = f'EJECUTADO ({outcome.returncode}): {" ".join(outcome.args)}\n'.encode('utf-8', 'replace')
+    output = title + outcome.stdout + b'\n' + outcome.stderr
+    sensitive = {value.encode('utf-8', 'surrogateescape') for key, value in os.environ.items()
+                 if len(value) >= 8 and re.search(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL', key, re.I)}
+    for value in sorted(sensitive, key=len, reverse=True):
+        output = output.replace(value, b'[oculto]')
+    logs.append(output)
+    if failed:
+        echo(output[-1600:], sys.stderr)
+    else:
+        print('RESULTADO: OK')
+
+
+def _run_validation_checks(spec: dict, run_env: dict[str, str] | None,
+                           logs: list[bytes] | None = None) -> list[str]:
     val_cfg = spec.get('validation')
     checks = val_cfg.get('checks') if isinstance(val_cfg, dict) else None
     if not isinstance(checks, list) or not checks:
@@ -2435,21 +2512,37 @@ def _run_validation_checks(spec: dict, run_env: dict[str, str] | None) -> list[s
             errors.append(f'No se pudo ejecutar {cmd}: {err}')
             continue
         assert outcome is not None
-        echo(outcome.stdout, sys.stdout)
-        echo(outcome.stderr, sys.stderr)
+        bad_format = is_gofmt_l and bool(outcome.stdout.strip())
+        _report_output(outcome, logs, bool(outcome.returncode) or bad_format)
         if outcome.returncode:
             errors.append(f'Comando de validación falló ({outcome.returncode}): {cmd}')
-        elif is_gofmt_l and outcome.stdout.strip():
+        elif bad_format:
             errors.append(f'Comando falló (gofmt -l detectó archivos sin formatear): {cmd}')
     return errors
 
 
-def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
+def validate(slug: str, run: bool = False, scope: bool = True, *, record: bool = False,
+             compact: bool = False, reuse: bool = False) -> list[str]:
     with git_snapshot_scope():
         errors, testing, s, cfg = _validate_static(slug, scope=scope)
+        persist = record and not errors and s.get('state') == 'proceso'
+        run_env = (_build_run_env(cfg) or dict(os.environ)) if run and not errors else None
+        identity = verification_identity(task_dir(slug), s, cfg, run_env) if persist else None
+    logs = [] if compact else None
+    if run and persist:
+        task = load(MEMORY)['tasks'][slug]
+        issue, correction, _used = correction_state(task)
+        if issue and not correction:
+            errors.append('Hay un fallo pendiente; registra una corrección con retry antes de verificar.')
+        elif issue and not correction.get('transient') and all(
+                issue.get(key) == value for key, value in identity.items()):
+            errors.append('La corrección aún no cambió el código, la spec ni el entorno comprobado.')
+        elif reuse and cfg['verification_ttl_s'] > 0 and _verification_reusable(
+                task, identity, cfg['verification_ttl_s']):
+            print('RESULTADO: verificación vigente reutilizada.')
+            run = False
     if run and not errors:
-        run_env = _build_run_env(cfg)
-        errors.extend(_run_validation_checks(s, run_env))
+        errors.extend(_run_validation_checks(s, run_env, logs))
         mutation = testing.get('mutation', {})
         min_tests = testing.get('min_tests', 1)
         commands = [(c, True) for c in testing['commands']]
@@ -2460,10 +2553,9 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
                 command = [sys.executable, *command[1:]]
             print('EJECUTANDO:', ' '.join(command), flush=True)
             try:
+                previous = len(errors)
                 outcome = subprocess.run(
                     command, cwd=ROOT, env=run_env, check=False, timeout=300, capture_output=True)
-                echo(outcome.stdout, sys.stdout)
-                echo(outcome.stderr, sys.stderr)
                 if outcome.returncode:
                     errors.append(f'Comando falló ({outcome.returncode}): {command}')
                 elif counted and s.get('state') != 'terminado':
@@ -2473,8 +2565,22 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
                         detected = 'ninguna' if found is None else found
                         errors.append(f'Se requieren al menos {min_tests} pruebas ejecutadas; '
                                       f'detectadas: {detected} en {command}')
+                _report_output(outcome, logs, len(errors) != previous)
             except (OSError, subprocess.TimeoutExpired) as e:
                 errors.append(f'No se pudo ejecutar {command}: {e}')
+        detail = None
+        if logs:
+            try:
+                with tempfile.NamedTemporaryFile(prefix='microsdd-verificacion-', suffix='.log',
+                                                 delete=False) as handle:
+                    detail = handle.name
+                    handle.write(b'\n'.join(logs))
+            except OSError as err:
+                print(f'No se pudo conservar el detalle local ({err}).', file=sys.stderr)
+            else:
+                print(f'Detalle local: {detail}')
+        if persist:
+            record_verification(slug, identity, errors, detail)
     emit(
         'verification',
         taskId=slug,
@@ -2486,6 +2592,12 @@ def validate(slug: str, run: bool = False, scope: bool = True) -> list[str]:
         source={'usage': 'harness', 'reliability': 'high'},
     )
     return errors
+
+
+@memory_lock()
+def run_verification(slug: str, *, scope: bool = True, compact: bool = False,
+                     reuse: bool = True) -> list[str]:
+    return validate(slug, run=True, scope=scope, record=scope, compact=compact, reuse=reuse)
 
 
 def require_human_terminal(action: str) -> None:
@@ -2529,7 +2641,8 @@ def has_active_spec_lease(slug: str) -> bool:
     approval = memory.get('tasks', {}).get(slug, {}).get('approvals', {}).get('spec')
     if not isinstance(approval, dict) or not approval.get('fingerprint'):
         return False
-    return approval['fingerprint'] == spec_fingerprint(path, spec)
+    return (approval['fingerprint'] == spec_fingerprint(path, spec)
+            and approval.get('checkout') in (None, str(ROOT.resolve())))
 
 
 def maybe_require_human_terminal(action: str, evidence: str, slug: str | None = None,
@@ -2657,12 +2770,12 @@ def write_witness(path: Path, spec: dict, task_mem: dict) -> dict:
     return {'path': f'spec/{slug}/testigo.md', 'sha256': hash_file(witness_path), 'at': now()}
 
 
-def _verification_reusable(task_mem: dict, current_fp: str, ttl_s: int) -> bool:
-    """True si el recibo verification coincide con current_fp y sigue dentro del TTL."""
+def _verification_reusable(task_mem: dict, identity: dict, ttl_s: int) -> bool:
     if ttl_s <= 0:
         return False
     ver = task_mem.get('verification')
-    if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
+    if (not isinstance(ver, dict) or ver.get('passed') is not True
+            or any(key not in ver or ver[key] != value for key, value in identity.items())):
         return False
     raw_at = ver.get('at')
     if not isinstance(raw_at, str) or not raw_at.strip():
@@ -2675,6 +2788,144 @@ def _verification_reusable(task_mem: dict, current_fp: str, ttl_s: int) -> bool:
         verified_at = verified_at.replace(tzinfo=timezone.utc)
     age = (datetime.now(timezone.utc) - verified_at).total_seconds()
     return -60 <= age <= ttl_s
+
+
+def _assert_task_authority(path: Path, spec: dict, task: dict) -> None:
+    approval = task['approvals'].get('spec') or {}
+    if spec['state'] != 'proceso' or approval.get('fingerprint') != spec_fingerprint(path, spec):
+        raise ValueError('Se requiere una spec en proceso con aprobación vigente.')
+    if approval.get('checkout') not in (None, str(ROOT.resolve())):
+        raise ValueError('Checkout incompatible con la aprobación de la spec; verifica el contrato local.')
+
+
+def correction_state(task: dict) -> tuple[dict | None, dict | None, int]:
+    issue, correction, used = None, None, 0
+    for index, event in enumerate(task.get('events', [])):
+        if not isinstance(event, dict):
+            raise ValueError('La memoria contiene un evento inválido.')
+        kind = event.get('event')
+        if kind == 'aprobación_spec':
+            issue, correction, used = None, None, 0
+        elif kind in ('verificación', 'revisión'):
+            failed = event.get('passed') is False or event.get('verdict') == 'RECHAZADO'
+            issue = {**event, 'index': index} if failed else None
+            correction = None
+        elif kind == 'corrección':
+            correction = event
+            used += 1
+    return issue, correction, used
+
+
+def _start_correction(task: dict, spec: dict, reason: str, *, transient: bool = False,
+                      odd: bool = False) -> bool:
+    issue, active, used = correction_state(task)
+    if active:
+        return False
+    if not issue and not odd:
+        raise ValueError('No hay un fallo de verificación ni un rechazo pendiente.')
+    if used >= spec['max_iterations'] - 1:
+        raise ValueError('Presupuesto de correcciones agotado; se requiere una decisión humana.')
+    if not reason.strip():
+        raise ValueError('Indica el cambio concreto o la condición transitoria resuelta.')
+    task['events'].append({'event': 'corrección', 'at': now(), 'reason': ' '.join(reason.split())[:300],
+                           'base_attempt': issue['index'] if issue else None, 'transient': transient})
+    return True
+
+
+@memory_lock()
+def retry(slug: str, reason: str, *, transient: bool = False) -> None:
+    _reject_if_memory_corrupt()
+    path, spec, memory = task_files(slug)
+    task = memory['tasks'][slug]
+    _assert_task_authority(path, spec, task)
+    if _start_correction(task, spec, reason, transient=transient):
+        dump(MEMORY, memory)
+        emit('retry', taskId=slug, loop={'iteration': correction_state(task)[2],
+             'retryReason': task['events'][-1]['reason'], 'maxIterations': spec['max_iterations']},
+             source={'usage': 'harness', 'reliability': 'high'})
+        print('Corrección registrada; verifica tras un cambio relevante.')
+    else:
+        print('Ya hay una corrección registrada para este intento.')
+
+
+def handoff(slug: str) -> None:
+    with git_snapshot_scope():
+        path, spec, memory = task_files(slug)
+        failures = memory_integrity(memory)
+        if failures:
+            raise ValueError('; '.join(failures))
+        task = memory['tasks'][slug]
+        approval = task['approvals'].get('spec') or {}
+        checkout = str(ROOT.resolve())
+        base = _head()
+        state = spec['state']
+        restrictions = spec.get('operation', {}).get('restrictions', [])
+        issue, correction, used = correction_state(task)
+        budget = spec['max_iterations'] - 1
+        ver = task.get('verification') or {}
+        ver_status, reason, witness = 'pendiente', '', ''
+        changed = []
+        if state == 'terminado':
+            seal = task.get('witness') or {}
+            if seal.get('sha256') and hash_file(path / 'testigo.md') == seal['sha256']:
+                action, witness = 'entregar-testigo', f'spec/{slug}/testigo.md'
+            else:
+                raise ValueError('El testigo de la tarea cerrada no coincide con su sello.')
+        elif approval.get('checkout') not in (None, checkout):
+            action, reason = 'resolver-checkout', f'Usa {approval["checkout"]} o verifica y autoriza el contrato local.'
+        elif approval and approval.get('fingerprint') != spec_fingerprint(path, spec):
+            action, reason = 'reaprobar-spec', 'Aclara el cambio y solicita una nueva aprobación de la spec.'
+        elif state == 'pendiente' and approval:
+            action, reason = 'esperar-decision', 'La tarea fue escalada; registra la decisión del programador.'
+        elif state == 'pendiente':
+            errors = _validate_static(slug, scope=False)[0]
+            action = 'completar-spec' if errors else 'aprobar-spec'
+            reason = errors[0] if errors else ('Terminal humana externa (TTY).' if not agent_may_approve_enabled() else '')
+        else:
+            cfg = config()
+            identity = verification_identity(path, spec, cfg)
+            paths = diff_files()
+            patterns = spec['scope']['allowed_paths']
+            changed = [p for p in paths if path_allowed(p, patterns)]
+            foreign = outside_scope(paths, patterns)
+            pending_seals = set(spec['testing'].get('protected_tests', [])) - set(task.get('sealed_tests', {}))
+            fresh = _verification_reusable(task, identity, cfg['verification_ttl_s'] or DEFAULT_VERIFICATION_TTL_S)
+            ver_status = 'vigente' if fresh else 'fallida' if ver.get('passed') is False else 'desactualizada' if ver else 'pendiente'
+            if foreign:
+                action, reason = 'esperar-decision', 'Resuelve las rutas fuera de alcance: ' + ', '.join(foreign)
+            elif issue and not correction:
+                reason = issue.get('failure') or issue.get('evidence', 'Falta resolver el último fallo.')
+                action = 'esperar-decision' if used >= budget else 'corregir'
+                if used >= budget:
+                    reason = 'Presupuesto agotado. Se requiere decisión del programador. ' + reason
+            elif issue and not correction.get('transient') and all(issue.get(k) == v for k, v in identity.items()):
+                action, reason = 'implementar', 'Aplica la corrección registrada antes de verificar.'
+            elif pending_seals and all((ROOT / normalized_rel(p)).is_file() for p in pending_seals):
+                action, reason = 'sellar-pruebas', 'Revisa el RED y registra el sello de los tests protegidos.'
+                if not cfg['agent_may_approve']:
+                    reason += ' Terminal humana externa (TTY).'
+            elif not fresh:
+                action = 'verificar' if ver or changed or correction else 'implementar'
+            elif (task.get('review') == 'APROBADO' and task.get('review_fingerprint') == identity['fingerprint']
+                  and task.get('review_base', identity['base']) == identity['base']):
+                action = 'cerrar'
+                if not cfg['agent_may_approve']:
+                    reason = 'Terminal humana externa (TTY).'
+            else:
+                action = 'revisar-diff'
+            if not approval.get('checkout'):
+                reason = ('Aprobación histórica sin checkout registrado; comprueba el contrato local. ' + reason).strip()
+    print(f'slug={slug}  estado={state}  checkout={checkout}  base={base or "sin-HEAD"}')
+    print(f'contrato=spec/{slug}/  aprobacion={approval.get("evidence", "pendiente")}  '
+          f'por={approval.get("by", "-")}  huella-spec={approval.get("fingerprint", "-")}')
+    print(f'restricciones={", ".join(restrictions) or "-"}  ac={",".join(spec["requirements"]["acceptance_ids"])}')
+    print(f'cambio={",".join(changed) or "-"}  verificacion={ver_status}  '
+          f'huella={ver.get("fingerprint", "-")}  verificada-en={ver.get("at", "-")}  '
+          f'revision={task.get("review") or "pendiente"}')
+    print(f'dictamenes={task["iterations"]}/{spec["max_iterations"]}  correcciones={used}/{budget}  siguiente={action}')
+    for key, value in (('motivo', reason), ('detalle-local', ver.get('log')), ('testigo', witness)):
+        if value:
+            print(f'{key}={" ".join(value.split())[:350]}')
 
 
 @memory_lock()
@@ -2690,8 +2941,8 @@ def approve(slug: str, phase: str, by: str, evidence: str, *, force_run: bool = 
     if phase == 'spec':
         if spec['state'] == 'terminado':
             raise ValueError('La tarea terminó; inicia una nueva spec para otro cambio.')
-        failures = [e for e in validate(slug, scope=False)
-                    if 'Especificación alterada después de aprobación' not in e]
+        failures = [e for e in validate(slug, scope=False) if not e.startswith((
+            'Especificación alterada después de aprobación', 'Checkout incompatible con la aprobación'))]
         if failures:
             raise ValueError('La spec no es válida: ' + '; '.join(failures))
     if phase == 'close':
@@ -2699,29 +2950,35 @@ def approve(slug: str, phase: str, by: str, evidence: str, *, force_run: bool = 
             raise ValueError('Solo puede cerrarse una tarea en proceso.')
         if memory['tasks'][slug].get('review') != 'APROBADO':
             raise ValueError('Falta revisión independiente APROBADO registrada.')
-        expected = memory['tasks'][slug].get('review_fingerprint')
-        with git_snapshot_scope():
-            current_fp = code_fingerprint(spec['scope']['allowed_paths'])
-        if expected != current_fp:
-            raise ValueError('El código cambió después de la revisión: requiere otra revisión.')
+        task = memory['tasks'][slug]
         cfg = config()
+        with git_snapshot_scope():
+            identity = verification_identity(path, spec, cfg)
+        if (task.get('review_fingerprint') != identity['fingerprint']
+                or task.get('review_base', identity['base']) != identity['base']):
+            raise ValueError('El código cambió después de la revisión: requiere otra revisión.')
         reused_verification = (
             not force_run
             and not cfg['reverify_on_close']
-            and _verification_reusable(memory['tasks'][slug], current_fp, cfg['verification_ttl_s'])
+            and _verification_reusable(task, identity, cfg['verification_ttl_s'])
         )
-        failures = validate(slug, run=not reused_verification)
+        failures = validate(slug) if reused_verification else run_verification(slug, compact=True, reuse=False)
         if failures:
             raise ValueError('Puerta de calidad fallida: ' + '; '.join(failures))
+        memory = load(MEMORY)
+        if verification_identity(path, load(path / 'spec.json'), config()) != identity:
+            raise ValueError('La spec, el código o el entorno cambiaron antes de cerrar.')
     note_id = note_ref_id(evidence)
     if note_id and agent_may_approve_enabled():
         consume_note(memory, note_id, for_phase=phase, for_task=slug)
     memory['tasks'][slug]['approvals'][phase] = {'by': by, 'evidence': evidence, 'at': now()}
     if phase == 'spec':
         memory['tasks'][slug]['approvals'][phase]['fingerprint'] = spec_fingerprint(path, spec)
+        memory['tasks'][slug]['approvals'][phase]['checkout'] = str(ROOT.resolve())
         memory['tasks'][slug]['approvals']['close'] = None
         memory['tasks'][slug]['review'] = None
         memory['tasks'][slug]['review_fingerprint'] = None
+        memory['tasks'][slug].pop('review_base', None)
         memory['tasks'][slug]['verification'] = None
         memory['tasks'][slug]['iterations'] = 0
         memory['tasks'][slug]['odd_retries'] = 0
@@ -2768,10 +3025,11 @@ def review(slug: str, verdict: str, evidence: str) -> None:
         if not evidence.strip():
             raise ValueError('Registra evidencia concreta del dictamen.')
         task = memory['tasks'][slug]
-        current_fp = code_fingerprint(spec['scope']['allowed_paths']) if verdict == 'APROBADO' else None
+        _assert_task_authority(path, spec, task)
+        cfg = config()
+        identity = verification_identity(path, spec, cfg)
         if verdict == 'APROBADO':
-            ver = task.get('verification')
-            if not isinstance(ver, dict) or ver.get('fingerprint') != current_fp:
+            if not _verification_reusable(task, identity, cfg['verification_ttl_s'] or DEFAULT_VERIFICATION_TTL_S):
                 raise ValueError(
                     'Falta recibo de verificación de check --run con la huella actual; '
                     'ejecuta check --run antes de review APROBADO')
@@ -2779,8 +3037,10 @@ def review(slug: str, verdict: str, evidence: str) -> None:
         if task['iterations'] > spec['max_iterations']:
             raise ValueError('Se agotó max_iterations; requiere intervención humana.')
         task['review'] = verdict
-        task['review_fingerprint'] = current_fp
-    task['events'].append({'at': now(), 'event': 'revisión', 'verdict': verdict, 'evidence': evidence})
+        task['review_fingerprint'] = identity['fingerprint'] if verdict == 'APROBADO' else None
+        task['review_base'] = identity['base'] if verdict == 'APROBADO' else None
+    task['events'].append({'at': now(), 'event': 'revisión', 'verdict': verdict,
+                           'evidence': evidence, **identity})
     if verdict == 'RECHAZADO' and task['iterations'] >= spec['max_iterations']:
         spec['state'] = 'pendiente'
         task['events'].append({'at': now(), 'event': 'escalado', 'reason': 'Intentos agotados'})
@@ -2797,6 +3057,11 @@ def record_odd_retry(memory: dict, slug: str, fact: str, evidence: str) -> None:
     if slug not in tasks:
         raise ValueError(f'No existe memoria para la tarea {slug}')
     task = tasks[slug]
+    path = task_dir(slug)
+    spec = load(path / 'spec.json')
+    if spec['state'] == 'proceso' and 'ODD' in spec.get('method', {}).get('optional', []):
+        _assert_task_authority(path, spec, task)
+        _start_correction(task, spec, fact, odd=True)
     current = task.get('odd_retries', 0)
     if type(current) is not int:
         current = 0
@@ -3351,6 +3616,12 @@ def main() -> int:
     init_p = sub.add_parser('init'); init_p.add_argument('--detect', action='store_true')
     sub.add_parser('new').add_argument('slug')
     check = sub.add_parser('check'); check.add_argument('slug'); check.add_argument('--run', action='store_true'); check.add_argument('--no-scope', action='store_true')
+    check.add_argument('--compact', action='store_true', help='Resume la ejecución y conserva el detalle local.')
+    sub.add_parser('handoff').add_argument('slug')
+    retry_p = sub.add_parser('retry')
+    retry_p.add_argument('slug')
+    retry_p.add_argument('--reason', required=True)
+    retry_p.add_argument('--transient', action='store_true', help='La causa externa del fallo cambió; documenta el cambio.')
     ap = sub.add_parser('approve'); ap.add_argument('slug'); ap.add_argument('phase', choices=('spec', 'close')); ap.add_argument('--by', required=True); ap.add_argument('--evidence', required=True); ap.add_argument('--force-run', action='store_true', help='Re-ejecuta pruebas en approve close aunque el recibo verification siga vigente.')
     rev = sub.add_parser('review'); rev.add_argument('slug'); rev.add_argument('verdict', choices=('APROBADO', 'RECHAZADO')); rev.add_argument('--evidence', required=True)
     se = sub.add_parser('seal'); se.add_argument('slug'); se.add_argument('--by', required=True); se.add_argument('--evidence', required=True)
@@ -3400,13 +3671,16 @@ def main() -> int:
                                          by=getattr(args, 'by', '') or '')
         if args.command == 'init': ensure_init(detect=args.detect)
         elif args.command == 'new': new(args.slug)
+        elif args.command == 'handoff': handoff(args.slug)
+        elif args.command == 'retry': retry(args.slug, args.reason, transient=args.transient)
         elif args.command == 'check':
-            failures = validate(args.slug, run=args.run, scope=not args.no_scope)
+            if args.compact and not args.run:
+                raise ValueError('--compact requiere --run.')
+            failures = (run_verification(args.slug, scope=not args.no_scope, compact=args.compact)
+                        if args.run else validate(args.slug, run=False, scope=not args.no_scope))
             if failures:
                 for failure in failures: print('ERROR:', failure, file=sys.stderr)
                 return 1
-            if args.run:
-                record_verification(args.slug)
             note_ids = pending_rewrite_notes(args.slug)
             consume_rewrite_notes(args.slug, note_ids)
             print('OK: spec, alcance, hashes y' + (' ejecución de pruebas.' if args.run else ' estructura.'))

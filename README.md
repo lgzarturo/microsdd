@@ -94,7 +94,8 @@ Sin manifiesto, `on`/`off`/`uninstall` fallan con código 1. Tras `on`/`off`, re
 
 1. Abre el proyecto con `claude --agent lider` (o sigue `AGENTS.microsdd.md` + `sdd.py guard` en otros agentes).
 2. Encarga el trabajo al líder (`/sdd …` o una petición concreta).
-3. Flujo: líder → autor → **compuerta clarificadora** (toda duda bloqueante en `requirements.open_questions` o marcador `[DUDA]`/`[TBD]` se resuelve con el humano antes de `approve spec`) → implementador → revisor → cierre. Tú apruebas la spec en lenguaje natural. Con `agent_may_approve` (default **true**) **solo el líder** registra tu cita en `note` y ejecuta `approve … spec` / `allow-test-command` con `--evidence @note:<id>`; tras ese lease, `seal` y `approve … close` son autónomos del líder (sin nueva interrupción). La política deniega esos subcomandos a autor, implementador y roles ausentes. No puede demostrar que la frase la escribiste tú. Modo estricto: `{"agent_may_approve": false}` en `.microharness/config.json`.
+3. Aprueba la spec tras resolver dudas bloqueantes. Con `agent_may_approve: true`, el líder registra tu cita con `note` y ejecuta `approve … spec` con `--evidence @note:<id>`. Tras implementar, el líder ejecuta `check <slug> --run --compact`, obtiene un dictamen independiente y cierra bajo el lease. Con `agent_may_approve: false`, la aprobación inicial, el sellado y el cierre corresponden a tu terminal externa.
+4. Retoma con `/sdd retomar <slug>` o `python .microharness/sdd.py handoff <slug>`. El arnés muestra el siguiente paso, las restricciones y el último resultado. Usa el checkout indicado o el actual. Autoriza las operaciones Git que quieras incluir en la entrega.
 
 ### Modelo, adaptadores, verificación y límites (`config.json`)
 
@@ -103,7 +104,7 @@ Sin manifiesto, `on`/`off`/`uninstall` fallan con código 1. Tras `on`/`off`, re
 | `model` / `effort` / `profile` / `profiles` | `claude-opus-5-5` / `medium` / `opus-5-5-medium` / catálogo Claude 5.5 + Fable 5.2 | Fuente de verdad del runtime. `doctor` y `check` validan settings + frontmatter + skills cuando `claude-code` está presente; `install` los aplica. Perfiles integrados: `opus-5-5-medium` (**probado**), `opus-5-5-high`, `fable-5-2-high`, `sonnet-5-5-high`, `sonnet-5-5-medium`, `haiku-5-5-medium`, `hybrid-opus-sonnet`, `hybrid-fable-opus` (**experimentales**). |
 | `agents` | `{}` (hereda base) | Overrides opcionales por rol (`lider`, `autor`, `implementador`, `revisor`) con `model` y/o `effort` (p. ej. `autor`/`revisor` en `claude-fable-5-2` o `implementador` en `claude-sonnet-5-5`). |
 | `adapters` | `["claude-code"]` | Lista opcional no vacía de adaptadores esperados (`claude-code`, `agents-md`, `git-hooks`). |
-| `reverify_on_close` | `false` | Si es `false` y el `code_fingerprint` y TTL están vigentes, `approve close` reutiliza el recibo `verification`; `true` exige re-ejecutar siempre (o `--force-run`). |
+| `reverify_on_close` | `false` | `approve close` reutiliza el último verde si coinciden spec, candidato y entorno y el recibo sigue vigente. `true` y `--force-run` exigen reejecución. |
 | `verification_ttl_s` | `900` | Vigencia máxima (segundos, `0`–`86400`) del recibo de `check --run` para reutilización en `approve close`. |
 | `deterministic_env` | `true` | Fija `PYTHONHASHSEED=0`, `TZ=UTC` y `NO_COLOR=1` al ejecutar pruebas y checks en `check --run`. |
 | `odd_max_retries` | `3` | Tras fallos de pruebas/análisis, `note --fact … --evidence '<stack>' --for-task <slug> --for-phase odd-retry` cuenta reintentos; al llegar al límite detiene y registra. |

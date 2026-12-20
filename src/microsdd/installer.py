@@ -169,21 +169,22 @@ def render_agents_microsdd() -> bytes:
         '- `lider`: coordina el flujo, escribe solo `docs/` y `spec/` (sin código ejecutable en ellos) y registra dictámenes/cierres.',
         '- `autor`: especifica y actualiza únicamente `spec/<slug>/{spec.json,requerimientos.md,plan.md,tareas.md}`.',
         '- `implementador`: edita código autorizado en el recibo RDD (`receipt.allowed_paths`) con cambios quirúrgicos (ODD).',
-        '- `revisor`: solo lectura; inspecciona cambios y ejecuta `check <slug> --run`.',
+        '- `revisor`: inspecciona el diff y los AC de forma independiente y coteja el recibo vigente del líder.',
         '',
         '## Reglas operativas obligatorias',
         '',
-        '1. Antes de editar, lee `docs/AGENT.md`, `docs/arquitectura.md`, `docs/convenciones.md`, `docs/especificaciones.md` y `.microharness/memory.json`.',
+        '1. Resuelve consultas con las lecturas pertinentes. Para estado usa `microsdd status`; reserva `doctor` para diagnóstico, estado parcial o desalineación.',
         '2. **Clarificar antes de actuar**: no apruebes ni implementes una spec con `requirements.open_questions` bloqueantes sin respuesta ni marcadores `[DUDA]`, `[POR CLARIFICAR]`, `[TBD]`.',
         '3. Antes de editar o ejecutar un comando en nombre de un rol, valida con `python .microharness/sdd.py guard --role <rol> --action <edit|write|shell> ...`.',
-        '4. Antes de confirmar cambios, valida el diff completo con `python .microharness/sdd.py guard --diff --staged`.',
+        '4. Usa el checkout actual o el indicado. Registra las restricciones de entrega en la spec. Solo confirma si el programador lo autoriza, con stage por rutas.',
         '5. Nunca modifiques `.microharness/memory.json` ni `.microharness/config.json` directamente ni deshabilites comprobaciones.',
-        '6. Mensajes de commit según Conventional Commits validados por `python .microharness/sdd.py commit-check "<asunto>"`.',
+        '6. Para un commit autorizado valida stage con `guard --diff --staged` y mensaje con `commit-check`. Omite cada comprobación manual únicamente si `microsdd status` confirma el hook efectivo correspondiente para este checkout y el commit los ejecutará.',
         '',
         '## CLI portable',
         '',
         '- Multiplataforma: `python .microharness/sdd.py <subcomando>` (Unix/macOS también `sh .microharness/python.sh .microharness/sdd.py ...`).',
-        '- Flujo: `init [--detect]` -> `new <slug>` -> `check <slug>` -> `approve <slug> spec` -> `seal <slug>` -> `check <slug> --run` -> `review <slug> APROBADO` -> `approve <slug> close`.',
+        '- El responsable de la spec ejecuta `check <slug>` antes de pedir aprobación. Tras `approve <slug> spec`, lee los archivos de la fase y usa `handoff <slug>` para retomar. Con lease vigente el líder puede sellar y cerrar; el modo estricto exige terminal humana externa.',
+        '- El líder ejecuta `check <slug> --run --compact`, entrega el recibo al revisor independiente, registra el dictamen con `review` y tramita `approve <slug> close`. Usa `retry` para registrar una pasada de corrección.',
         '- Utilidades: `detect`, `lint init [--dry-run|--apply]`, `doctor [--json]`, `guard`.',
         '',
     )
@@ -228,6 +229,23 @@ def _git_config_get_hooks_path(target: Path) -> str | None:
         return None
     val = res.stdout.strip()
     return val or None
+
+
+def _effective_hooks(target: Path) -> dict[str, bool]:
+    expected = {'pre-commit': _render_pre_commit_hook(), 'commit-msg': _render_commit_msg_hook()}
+    coverage = dict.fromkeys(expected, False)
+    try:
+        res = subprocess.run(['git', '-C', str(target), 'rev-parse', '--git-path', 'hooks'],
+                             capture_output=True, text=True, errors='replace')
+        if res.returncode != 0:
+            return coverage
+        directory = target / res.stdout.strip()
+        for name, content in expected.items():
+            hook = directory / name
+            coverage[name] = (hook.is_file() and os.access(hook, os.X_OK) and hook.read_bytes() == content)
+    except OSError:
+        return coverage
+    return coverage
 
 
 def _git_config_set_hooks_path(target: Path, value: str) -> None:
@@ -988,6 +1006,7 @@ def status(source: Path, target: Path) -> int:
     installed_adapters = (record.get('adapters') if record else None) or []
     has_agents_md = (target / AGENTS_MICROSDD).is_file()
     has_git_hooks = (target / GIT_HOOK_PRE_COMMIT).is_file()
+    coverage = _effective_hooks(target) if 'git-hooks' in installed_adapters or has_git_hooks else None
     claude_mode = ('claude-code' in installed_adapters) or not (has_agents_md or has_git_hooks or installed_adapters)
     if claude_mode:
         entry = json.loads((Path(source) / SETTINGS).read_bytes())['hooks']['PreToolUse'][0]
@@ -1002,10 +1021,7 @@ def status(source: Path, target: Path) -> int:
             has_agents_md and (target / AGENTS_MD).is_file()
             and BEGIN.encode('utf-8') in (target / AGENTS_MD).read_bytes()
         )
-        hooks_path = _git_config_get_hooks_path(target) if (target / '.git').exists() else None
-        gh_ok = (not ('git-hooks' in installed_adapters or has_git_hooks)) or (
-            has_git_hooks and (target / GIT_HOOK_COMMIT_MSG).is_file() and hooks_path == GIT_HOOKS_DIR
-        )
+        gh_ok = coverage is None or all(coverage.values())
         all_ok = agents_ok and gh_ok
         any_ok = (has_agents_md if ('agents-md' in installed_adapters or has_agents_md) else False) or (
             has_git_hooks if ('git-hooks' in installed_adapters or has_git_hooks) else False
@@ -1021,12 +1037,13 @@ def status(source: Path, target: Path) -> int:
         if 'git-hooks' in installed_adapters or has_git_hooks:
             hooks_path = _git_config_get_hooks_path(target) if (target / '.git').exists() else None
             gh_state = (
-                'activo' if (has_git_hooks and (target / GIT_HOOK_COMMIT_MSG).is_file()
-                             and hooks_path == GIT_HOOKS_DIR)
+                'activo' if coverage and all(coverage.values())
                 else 'parcial' if has_git_hooks
                 else 'inactivo'
             )
             print(f'git-hooks: {gh_state} (core.hooksPath={hooks_path or "unset"})')
+    for name, active in (coverage or {}).items():
+        print(f'hook {name}: ' + ('efectivo' if active else 'sin cobertura MicroSDD'))
     return 0
 
 

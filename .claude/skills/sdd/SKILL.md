@@ -1,21 +1,23 @@
 ---
 name: sdd
 description: Inicia o controla el flujo MicroSDD como agente líder (especificación revisable, loop autónomo bajo lease y verificación determinista).
-argument-hint: "[solicitud | status | on | off]"
+argument-hint: "[solicitud | status | diagnóstico | retomar <slug> | on | off]"
 ---
 Ejecuta el flujo de MicroSDD como `lider` para: $ARGUMENTS
 
 ## Comandos de control (`/sdd status|on|off`)
 
-- **`status`**: ejecuta `microsdd status` y `python .microharness/sdd.py doctor` (o lee `.claude/settings.json`) e informa si el arnés está `activo`, `inactivo` o `parcial`, junto con el perfil/modelo activo y el estado de skills.
+- **`status`**: ejecuta `microsdd status` e informa el estado. Usa `doctor` si el estado es parcial o hay señales de desalineación.
+- **`diagnóstico`**: ejecuta `python .microharness/sdd.py doctor` para una petición explícita de diagnóstico completo.
+- **`retomar <slug>`**: ejecuta `python .microharness/sdd.py handoff <slug>` en el checkout acordado. Continúa según `siguiente` y lee las referencias requeridas por esa fase. Si hay bloqueo, informa su motivo y la condición para avanzar. Si está cerrada, entrega el testigo.
 - **`on` / `off`**: **no** los ejecutes desde el agente. Entrega al humano el comando exacto `uvx --from git+https://github.com/lgzarturo/microsdd microsdd on` (u `off`) para su terminal externa y recuérdale reiniciar Claude Code.
 
 ## Flujo por tarea (`/sdd <solicitud>`)
 
-1. **Contexto mínimo**: lee `docs/AGENT.md`, `docs/arquitectura.md`, `docs/convenciones.md`, `docs/especificaciones.md` y `.microharness/memory.json` con `Read`. Ejecuta `sdd.py doctor` si hay duda sobre alineación de modelos, perfiles o skills. Crea o retoma una sola `spec/<slug>/`.
-2. **Fase 1 — Spec, clarificación y única aprobación humana**: delega a `autor` antes de codificar. Si existen dudas bloqueantes (`requirements.open_questions` o marcadores de ambigüedad), resuélvelas con el programador antes de pedir aprobación y registra decisiones con `note --decision`. Valida con `sdd.py check <slug>`, presenta resumen de objetivo, AC, alcance y riesgos y pide aprobación explícita en lenguaje natural. Con `agent_may_approve: true` (default), registra la cita con `note --fact … --for-task <slug> --for-phase spec` y ejecuta `approve <slug> spec --by '<nombre>' --evidence @note:<id>`. Con `agent_may_approve: false`, entrega el comando `approve` para la terminal humana.
-3. **Fase 2 — Loop autónomo bajo lease**: tras `approve spec` (fingerprint congelado + recibo RDD), no pidas nuevas aprobaciones intermedias: delega a `implementador` (ODD/RDD) → `seal` autónomo si TDD → `sdd.py check <slug> --run` (genera recibo de verificación) → `revisor` independiente → `sdd.py review <slug> APROBADO|RECHAZADO --evidence '…'`. Si es `RECHAZADO` y quedan iteraciones, corrige y repite sin interrumpir; si se agota `max_iterations` o cambia la spec (lease revocado), pasa a `pendiente` y consulta al humano.
-4. **Cierre y commit**: con `APROBADO` y `check --run` en verde, ejecuta `approve <slug> close --by lider --evidence '…'` (o terminal humana en modo estricto), verifica `spec/<slug>/testigo.md`, valida mensaje con `commit-check` y haz commit atómico con `git add` explícito (nunca `git add .`, sin `push` sin permiso aparte).
+1. Para una consulta responde con las lecturas pertinentes. Para un cambio sigue el contrato de `lider` y `docs/especificaciones.md`. Usa el checkout indicado o el actual y crea una sola tarea. Considera un worktree solo por instrucción del programador o ante un conflicto concreto. `worktree sync` sigue siendo una operación humana.
+2. El líder redacta una spec breve para cambios acotados. Delega a `autor` si hay contratos que reconstruir. El responsable ejecuta un `check <slug>` antes de pedir aprobación explícita. Registra restricciones operativas y decisiones del programador. Con `agent_may_approve: true` registra la cita y aprueba con `@note:<id>`. En modo estricto el programador ejecuta `approve spec` en su terminal externa.
+3. Con la spec aprobada, un implementador trabaja dentro del recibo RDD y aplica TDD si corresponde. Sella las pruebas protegidas según el modo vigente. El líder ejecuta `check <slug> --run --compact` y entrega el recibo vigente al revisor independiente. Registra el dictamen. Ante un fallo o rechazo registra la corrección con `retry <slug> --reason '<motivo>'`. Consulta `handoff` para retomar o informar bloqueo.
+4. Tramita `approve <slug> close` con dictamen vigente y verifica el testigo. Usa el lease del líder o la terminal humana según el modo vigente. Si se autorizó un commit, valida stage y mensaje y prepara el stage por rutas. El push exige autorización propia.
 
 ## Seguridad bajo demanda y plataforma
 

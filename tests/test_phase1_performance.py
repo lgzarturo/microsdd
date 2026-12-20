@@ -192,6 +192,44 @@ class VerificationReuseOnCloseTests(Phase1RepoBase):
             sdd.record_verification(slug)
             sdd.review(slug, 'APROBADO', 'todo en verde')
 
+    def test_environment_drift_at_close_runs_the_runner_again(self):
+        self._setup_ready_to_close('env-drift')
+        (self.root / '.microharness' / 'config.json').write_text(
+            '{"deterministic_env": false}', encoding='utf-8')
+        with mock.patch.object(sdd.subprocess, 'run', wraps=subprocess.run) as runner, \
+                contextlib.redirect_stdout(io.StringIO()):
+            sdd.approve('env-drift', 'close', 'Humano', 'cierre')
+        self.assertEqual(sum('unittest' in call.args[0] for call in runner.call_args_list), 1)
+
+    def test_legacy_receipt_at_close_runs_the_runner_again(self):
+        self._setup_ready_to_close('legacy-receipt')
+        memory = sdd.load(sdd.MEMORY)
+        task = memory['tasks']['legacy-receipt']
+        task['verification'] = {key: task['verification'][key]
+                                for key in ('fingerprint', 'at', 'deterministic_env')}
+        sdd.dump(sdd.MEMORY, memory)
+        with mock.patch.object(sdd.subprocess, 'run', wraps=subprocess.run) as runner, \
+                contextlib.redirect_stdout(io.StringIO()):
+            sdd.approve('legacy-receipt', 'close', 'Humano', 'cierre')
+        self.assertEqual(sum('unittest' in call.args[0] for call in runner.call_args_list), 1)
+
+    def test_failed_close_replaces_the_prior_green_result(self):
+        self._setup_ready_to_close('fail-close')
+        original = subprocess.run
+
+        def fail_runner(args, **kwargs):
+            if 'unittest' in args:
+                return subprocess.CompletedProcess(args, 7, b'', b'Fallo transitorio\n')
+            return original(args, **kwargs)
+
+        with mock.patch.object(sdd.subprocess, 'run', side_effect=fail_runner), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'Puerta de calidad fallida'):
+                sdd.approve('fail-close', 'close', 'Humano', 'cierre', force_run=True)
+            with self.assertRaisesRegex(ValueError, 'Puerta de calidad fallida'):
+                sdd.approve('fail-close', 'close', 'Humano', 'cierre')
+        self.assertFalse((self.root / 'spec' / 'fail-close' / 'testigo.md').exists())
+
     def test_config_rejects_invalid_reverify_and_ttl(self):
         for bad in (
             {'reverify_on_close': 'yes'},

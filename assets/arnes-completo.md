@@ -42,7 +42,9 @@ En `check --run`, un comando de `testing.commands` (o `mutation.command`) cuyo p
 
 Si un formato aparece varias veces se usa la última coincidencia; si coinciden varios formatos, el mayor. `mutation.command` se ejecuta pero no se cuenta, y las tareas `terminado` no se cuentan.
 
-Tras un `check --run` exitoso, el arnés escribe `tasks.<slug>.verification` (`fingerprint` = `code_fingerprint` del alcance, `at`, `deterministic_env`, evento `verificación`). `review APROBADO` exige ese recibo con la huella actual; `RECHAZADO` no. `approve spec` pone `verification` en `null`. En `approve close`, si `code_fingerprint` sigue vigente dentro de `verification_ttl_s` (default `900` s) y `reverify_on_close` es `false` (default), se reutiliza la verificación sin re-ejecutar salvo que se pase `--force-run` o `deterministic_env` difiera.
+Una ejecución registrada de `check --run` o de la puerta de cierre actualiza `tasks.<slug>.verification`. El recibo vincula el resultado con la spec, el diff, HEAD, el intérprete, los runners resueltos y el entorno efectivo. La identidad del entorno se guarda como huella y excluye metadatos volátiles de shell y de sesión conocidos. Un fallo posterior invalida el verde anterior. `review APROBADO` exige un recibo vigente con las identidades actuales. `approve spec` pone `verification` en `null`. El cierre mantiene los chequeos estáticos y reutiliza el verde dentro de `verification_ttl_s` (900 s por defecto). Un recibo antiguo incompleto, `reverify_on_close`, `--force-run` o el vencimiento provocan una ejecución nueva. Un TTL de 0 impide reutilizar al cerrar; la revisión conserva la ventana por defecto para leer el último resultado.
+
+`check --run --compact` resume la puerta final y guarda el detalle en un archivo temporal local. Los fallos muestran un contexto acotado y la referencia al archivo. `handoff <slug>` lee el checkout, las restricciones, los AC, las huellas, la verificación, la revisión y el próximo paso. Ante fallo o rechazo, `retry <slug> --reason '<motivo>'` registra el inicio de una corrección en memoria. El presupuesto es `max_iterations - 1`; consultar el handoff otra vez conserva el contador.
 
 `check` (con alcance, tarea no `terminado`) también rechaza: dudas bloqueantes abiertas (`requirements.open_questions` con `blocking: true` sin `answer`) o marcadores `[DUDA]`/`[SUPUESTO SIN CONFIRMAR]`/`[POR CLARIFICAR]`/`[TBD]` en la spec, encogimiento neto de `.microharness/sdd.py`, `.microharness/policy.py` o `.claude/hooks/pretool.py` mayor a 100 líneas (salvo nota `rewrite-core` que nombre el archivo), líneas añadidas de alcance sobre `rdd_max_lines` (una `decision` no lo anula), higiene del diff y mezcla de cambio de `__version__` con rutas fuera de release. Los cuatro `docs/` no pueden ser solo «Pendiente de inspección.»
 
@@ -148,17 +150,17 @@ FASE 2 (loop autónomo bajo lease; modo estricto si agent_may_approve: false)
                                       |
                              (opcional TDD: seal)
                                       |
-                             check --run [verification]
+                      LÍDER: check --run --compact [recibo]
                                       |
                                   REVISOR
-                                diff + AC
+                           diff + AC + recibo
                                  /        \
                           RECHAZADO      APROBADO
                              |              |
-                       corregir y     approve close
-                       repetir (<=3)  + testigo.md
+                       retry y         approve close
+                       verificar       + testigo.md
                              |              |
-                    agotar -> pendiente  terminado -> commit-check + commit
+                 agotar -> decidir      terminado -> testigo (Git si está autorizado)
 ```
 
 **Estados únicos:** `pendiente`, `proceso`, `terminado`. No se agrega `blocked`, `rejected`, `in_review` ni `approved`. Las aprobaciones/rechazos son **eventos** en memoria. Una tarea nunca se cierra por `end_turn`, solo tras ambas aprobaciones y la puerta de pruebas. Máximo de 3 revisiones por tarea (valor configurable entre 1 y 3). Al agotarlo, vuelve a `pendiente` para decisión humana.
@@ -198,8 +200,9 @@ sh .microharness/python.sh .microharness/sdd.py approve corregir-sesion spec \
 # Opcional, HUMANO en su terminal: tras revisar las pruebas base, fija su SHA-256.
 sh .microharness/python.sh .microharness/sdd.py seal corregir-sesion --by 'Programador' --evidence 'Tests revisados'
 
-# El revisor comprueba límites, integridad, comandos y criterios
-sh .microharness/python.sh .microharness/sdd.py check corregir-sesion --run
+# El líder verifica; el revisor coteja el recibo, el diff y los criterios
+sh .microharness/python.sh .microharness/sdd.py check corregir-sesion --run --compact
+sh .microharness/python.sh .microharness/sdd.py handoff corregir-sesion
 sh .microharness/python.sh .microharness/sdd.py review corregir-sesion APROBADO \
   --evidence 'AC-01 satisfecha, tests ejecutados, diff revisado'
 
@@ -216,7 +219,7 @@ sh .microharness/python.sh .microharness/sdd.py note \
 # Validación sintáctica del mensaje
 sh .microharness/python.sh .microharness/sdd.py commit-check 'fix(auth): corrige expiración de sesión'
 
-# Líder: stage EXPLÍCITO y commit atómico; jamás `git add .` o push sin permiso
+# Si la entrega autoriza commit: stage por rutas y commit atómico
 # git add src/auth/... tests/... spec/corregir-sesion/... .microharness/memory.json
 # git commit -m 'fix(auth): corrige expiración de sesión'
 ```

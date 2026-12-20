@@ -76,6 +76,12 @@ class MicroSDDTests(unittest.TestCase):
     def restore(self):
         sdd.ROOT, sdd.MEMORY = self.old_root, self.old_memory
 
+    def configure_review_limit(self, limit):
+        path = self.folder / 'spec.json'
+        data = sdd.load(path)
+        data['max_iterations'] = limit
+        sdd.dump(path, data)
+
     def stamp_verification(self, slug='fix-sesiones'):
         with contextlib.redirect_stdout(io.StringIO()):
             sdd.record_verification(slug)
@@ -173,12 +179,60 @@ class MicroSDDTests(unittest.TestCase):
         self.assertEqual(sdd.load(self.folder / 'spec.json')['state'], 'terminado')
         self.assertEqual(sdd.validate('fix-sesiones'), [])
 
+    def verification_cli(self):
+        for name in ('sdd.py', 'validation.py', 'runtime_meta.py', 'paths.py', 'policy.py'):
+            shutil.copyfile(SCRIPT.with_name(name), sdd.MEMORY.with_name(name))
+        counter = sdd.ROOT / 'ejecuciones.txt'
+        with (sdd.ROOT / 'pruebas' / 'test_ok.py').open('a', encoding='utf-8') as handle:
+            handle.write('\n        import os\n'
+                         '        with open("ejecuciones.txt", "a", encoding="utf-8") as log:\n'
+                         '            log.write(os.environ.get("MICROSDD_FIXTURE_INPUT", "unittest") + "\\n")\n')
+        sdd.approve('fix-sesiones', 'spec', 'Humano', 'Sí, aprobada')
+
+        def invoke(*args, **changes):
+            return subprocess.run([sys.executable, str(sdd.MEMORY.with_name('sdd.py')), *args],
+                                  cwd=sdd.ROOT, env={**os.environ, **changes}, capture_output=True,
+                                  text=True, encoding='utf-8')
+
+        return invoke, counter
+
+    def test_verification_reused_across_independent_codex_calls(self):
+        invoke, counter = self.verification_cli()
+        for suffix, args in (
+            ('check', ('check', 'fix-sesiones', '--run', '--compact')),
+            ('review', ('review', 'fix-sesiones', 'APROBADO', '--evidence', 'Diff revisado')),
+            ('close', ('approve', 'fix-sesiones', 'close', '--by', 'lider', '--evidence', 'Cierre')),
+        ):
+            result = invoke(*args, CODEX_TOOL_CALL_ID=f'llamada-{suffix}', CODEX_SESSION_ID=f'sesion-{suffix}')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        task = sdd.load(sdd.MEMORY)['tasks']['fix-sesiones']
+        self.assertTrue(task['events'][-1]['verification_reused'])
+        self.assertEqual(counter.read_text(encoding='utf-8').splitlines(), ['unittest'])
+
+    def test_verification_invalidates_changed_test_environment(self):
+        invoke, counter = self.verification_cli()
+        result = invoke('check', 'fix-sesiones', '--run', '--compact', MICROSDD_FIXTURE_INPUT='original')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        review_args = ('review', 'fix-sesiones', 'APROBADO', '--evidence', 'Diff revisado')
+        rejected = invoke(*review_args, MICROSDD_FIXTURE_INPUT='modificado')
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        self.assertIn('recibo de verificación', rejected.stderr)
+        result = invoke(*review_args, MICROSDD_FIXTURE_INPUT='original')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = invoke('approve', 'fix-sesiones', 'close', '--by', 'lider', '--evidence', 'Cierre',
+                        MICROSDD_FIXTURE_INPUT='modificado')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        task = sdd.load(sdd.MEMORY)['tasks']['fix-sesiones']
+        self.assertFalse(task['events'][-1]['verification_reused'])
+        self.assertEqual(counter.read_text(encoding='utf-8').splitlines(), ['original', 'modificado'])
+
     def test_requires_review_for_close(self):
         sdd.approve('fix-sesiones', 'spec', 'Humano', 'Sí')
         with self.assertRaises(ValueError):
             sdd.approve('fix-sesiones', 'close', 'Humano', 'Sí')
 
     def test_rejection_exhaustion(self):
+        self.configure_review_limit(3)
         sdd.approve('fix-sesiones', 'spec', 'Humano', 'Sí')
         for _ in range(3):
             sdd.review('fix-sesiones', 'RECHAZADO', 'Falló requisito AC-01')
@@ -241,6 +295,7 @@ class MicroSDDTests(unittest.TestCase):
 
     def test_sealed_tests_checked_when_escalated_pending(self):
         # AC-03: una tarea escalada a pendiente conserva la comparación del sello.
+        self.configure_review_limit(3)
         path = self._seal_auth_test()
         for _ in range(3):
             sdd.review('fix-sesiones', 'RECHAZADO', 'Falló requisito AC-01')

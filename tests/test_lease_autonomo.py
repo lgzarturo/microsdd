@@ -145,6 +145,15 @@ class LeaseAutonomoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.sdd.approve('tarea', 'close', 'lider', 'texto plano')
 
+    def test_review_rechaza_recibo_con_entorno_anterior(self):
+        self.seed_task()
+        self.approve_spec()
+        self.stamp_verification()
+        self.write_config(deterministic_env=False)
+        with self.assertRaisesRegex(ValueError, 'verificación'):
+            self.sdd.review('tarea', 'APROBADO', 'Resultado del entorno anterior')
+        self.assertEqual(self.sdd.load(self.sdd.MEMORY)['tasks']['tarea']['iterations'], 0)
+
     # T03 (AC-05): approve close genera spec/<slug>/testigo.md sellado.
     def test_approve_close_genera_testigo(self):
         self.write_config(agent_may_approve=True)

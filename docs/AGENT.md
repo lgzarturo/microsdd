@@ -6,7 +6,7 @@ MicroSDD es un micro arnés SDD (*Spec-Driven Development*) por proyecto para Cl
 
 - **Versión del paquete y CLI:** `1.9.0` (`pyproject.toml`, `.microharness/sdd.py`, `.microharness/metrics.py`).
 - **Agentes (4):** `lider`, `autor`, `implementador`, `revisor` en `.claude/agents/`.
-- **Skills (2):** `/sdd` (orquestación del flujo y control `status|on|off`) y `/sdd-security` (auditoría defensiva en tres capas, solo bajo demanda con `disable-model-invocation: true`) en `.claude/skills/`.
+- **Skills (2):** `/sdd` (flujo, `status|on|off` y `retomar <slug>`) y `/sdd-security` (auditoría defensiva en tres capas, solo bajo demanda con `disable-model-invocation: true`) en `.claude/skills/`.
 - **Modelo por defecto probado:** `claude-opus-5-5` con esfuerzo `medium` (`profile: opus-5-5-medium`). Catálogo integrado actualizado a la línea Claude noviembre 2026 (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) con soporte de overrides por rol (`agents`) en `.microharness/config.json`.
 - **Diagnóstico y utilidades de solo lectura:** `python .microharness/sdd.py doctor [--json]` valida configuración, adaptadores instalados, perfiles, alineación runtime, contrato de skills, `docs/` e integridad de memoria; `sdd.py guard` evalúa reglas canónicas de rol/diff de forma agnóstica al agente (`--role/--action` o `--diff --staged`); `python .microharness/sdd.py symbols [ruta ...]` (experimental) extrae un mapa JSON compacto de superficie pública Python; `sdd.py release propose|prepare|tag` automatiza el flujo de releases.
 - **Pruebas:** suite `unittest` en `tests/` ejecutada en CI (`ubuntu-latest` y `windows-latest`, Python 3.12) en `push` a `main`, `pull_request` y `workflow_dispatch`.

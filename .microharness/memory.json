@@ -65,6 +65,33 @@
         "for_task": "auditoria-flujo-microsdd",
         "for_phase": "spec",
         "used_at": "2026-12-20T08:36:13+00:00"
+      },
+      {
+        "at": "2026-12-20T08:56:22+00:00",
+        "fact": "Aprobación explícita de la especificación mejoras-flujo-microsdd",
+        "evidence": "Apruebo la especificación mejoras-flujo-microsdd",
+        "id": "n7",
+        "for_task": "mejoras-flujo-microsdd",
+        "for_phase": "spec",
+        "used_at": "2026-12-20T08:56:25+00:00"
+      },
+      {
+        "at": "2026-12-20T09:01:10+00:00",
+        "fact": "Aprobación explícita de la enmienda que incorpora tests/test_sdd.py",
+        "evidence": "Apruebo la enmienda de mejoras-flujo-microsdd",
+        "id": "n8",
+        "for_task": "mejoras-flujo-microsdd",
+        "for_phase": "spec",
+        "used_at": "2026-12-20T09:01:12+00:00"
+      },
+      {
+        "at": "2026-12-20T09:26:09+00:00",
+        "fact": "Aprobación de la segunda enmienda para corregir la vigencia del recibo entre llamadas de Codex",
+        "evidence": "Apruebo la segunda enmienda de mejoras-flujo-microsdd",
+        "id": "n9",
+        "for_task": "mejoras-flujo-microsdd",
+        "for_phase": "spec",
+        "used_at": "2026-12-20T09:26:12+00:00"
       }
     ],
     "decisions": [],
@@ -582,6 +609,194 @@
         "at": "2026-12-20T08:36:14+00:00",
         "deterministic_env": true
       }
+    },
+    "mejoras-flujo-microsdd": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n9",
+          "at": "2026-12-20T09:26:12+00:00",
+          "fingerprint": "8c9d2a281765bfe10587edf1312ce89820489d6a64ba24680ac45bf9e1c79b7b",
+          "checkout": "/home/algforge/work/microsdd"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Verificación final verde y dictamen independiente APROBADO vigentes para el candidato d8795a790bc7. Cierre bajo la aprobación de la segunda enmienda @note:n9.",
+          "at": "2026-12-20T09:29:11+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/mejoras-flujo-microsdd/testigo.md",
+        "sha256": "ef522db63224791d21aa40982fa22d4addc18310a5a7b59892bfd63cd228e737",
+        "at": "2026-12-20T09:29:11+00:00"
+      },
+      "sealed_tests": {
+        "tests/test_flow_handoff.py": "c232ff0aa43162f49d100afe731674e6dc7cf054def4b30cf5f28be3e8e8f5e8",
+        "tests/test_lease_autonomo.py": "87b9ac7dceb2895ed96784df69e7db0d7fc311915f094b54dffffb3554f63268",
+        "tests/test_phase1_performance.py": "53215b3de2f975b4ab80fee432b5ea9aec582514929ba949618fc60bd34cfef0",
+        "tests/test_phase5_agnostic_harness.py": "0cc8ee0a22162bbd1ef7c39faccb9565067a9290799eb081de614111607463b1"
+      },
+      "review": "APROBADO",
+      "review_fingerprint": "d8795a790bc74123958523f1b5d636830f8327b05aec300970d26d083b24e17e",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-20T09:26:12+00:00",
+        "allowed_paths": [
+          ".claude/agents/autor.md",
+          ".claude/agents/implementador.md",
+          ".claude/agents/lider.md",
+          ".claude/agents/revisor.md",
+          ".claude/skills/sdd/SKILL.md",
+          ".microharness/policy.py",
+          ".microharness/sdd.py",
+          "CLAUDE.md",
+          "README.md",
+          "assets/arnes-completo.md",
+          "assets/guia-skills-y-flujo.md",
+          "assets/proceso-versionado.md",
+          "docs/AGENT.md",
+          "docs/arquitectura.md",
+          "docs/especificaciones.md",
+          "src/microsdd/installer.py",
+          "tests/test_flow_handoff.py",
+          "tests/test_lease_autonomo.py",
+          "tests/test_phase1_performance.py",
+          "tests/test_phase5_agnostic_harness.py",
+          "tests/test_sdd.py"
+        ],
+        "files": {
+          ".claude/agents/autor.md": "b8b15c22f644804424fa1681e31bdea20bab40dd97011418926ce1717cdb4511",
+          ".claude/agents/implementador.md": "f0ee72d87e5df6302ebc1e39d789b450860f60b4f6efbd992508d1347981abae",
+          ".claude/agents/lider.md": "3cf33ec873a0f58dcf5d2219842e1921c7af2433cd68270575b41574027d4273",
+          ".claude/agents/revisor.md": "dfb855429487faca1f861db515928e85de58266d890e6b97c4383f492996841e",
+          ".claude/skills/sdd/SKILL.md": "705ca1137b482c48d77ed6da828ba0415d749ee17eba35ed755bd9f6be7e98fb",
+          ".microharness/policy.py": "87f0214d6a36508b71009195473adf4d4ccff62c128c61ba4e5436865016c41f",
+          ".microharness/sdd.py": "4cef99d7ce1380605c28fc7bda7b9225e3f4e1e807e5b595ebaab1c7452b87c9",
+          "CLAUDE.md": "13b136a1e2161a815d08ae4b996dd8ce17346b5c63f0bb25db65ced753c02721",
+          "README.md": "8a44cf5b232231b1b38448f68bf3c55d862ace7675e9289eec5924642018e693",
+          "assets/arnes-completo.md": "2316dd7ac24e2d7ef0398204c3995d42eee0526935ee36580129ff5e019a2a4c",
+          "assets/guia-skills-y-flujo.md": "e0ced8eae45427259e6e9a9f861b4710e3a0845c9cdd9ad8f483bd85e1aff4a4",
+          "assets/proceso-versionado.md": "5af68f771916234642029461b56f551b3e0a6a9c3c70af5d285b5837e6a6411b",
+          "docs/AGENT.md": "3003f7104bae8a09e524ec67d4a3f7ffb8c8d98e03608b7679b2b195216a0421",
+          "docs/arquitectura.md": "4f3a4660d354dae30b45594fd4c10d57b76edf9e980be6121d78e04600aafe08",
+          "docs/especificaciones.md": "35f0a392d3e16642c7c2d996f6172e2bce66e8be1cac23294897033d11ef3cd1",
+          "src/microsdd/installer.py": "92cae10fcc1ed8052647f8db4475a74ffd47abfae6a6410a860077dbb8305376",
+          "tests/test_lease_autonomo.py": "87b9ac7dceb2895ed96784df69e7db0d7fc311915f094b54dffffb3554f63268",
+          "tests/test_phase1_performance.py": "53215b3de2f975b4ab80fee432b5ea9aec582514929ba949618fc60bd34cfef0",
+          "tests/test_phase5_agnostic_harness.py": "0cc8ee0a22162bbd1ef7c39faccb9565067a9290799eb081de614111607463b1",
+          "tests/test_sdd.py": "d75a4bb9fa397c5ac6de3c320547fabe5a4a9e1749afae71a9264ab5cf48dce5"
+        },
+        "digest": "2591434a078486624f85d000fb5864fe71abbeebf25f5cced256da0e3df3b093"
+      },
+      "events": [
+        {
+          "at": "2026-12-20T08:41:38+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-20T08:56:25+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-12-20T08:58:38+00:00",
+          "event": "sellado_tests",
+          "by": "lider",
+          "evidence": "TDD RED confirmado antes de modificar el arnés: fallos esperados de vigencia y reejecución, comandos handoff y retry, salida compacta y cobertura por adaptador.",
+          "files": [
+            "tests/test_flow_handoff.py",
+            "tests/test_lease_autonomo.py",
+            "tests/test_phase1_performance.py",
+            "tests/test_phase5_agnostic_harness.py"
+          ]
+        },
+        {
+          "at": "2026-12-20T09:01:12+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "event": "verificación",
+          "fingerprint": "0b31fc1f2942fdacda36459ca0487987ca22a3aa9ce46e76ea0a44384fac8be8",
+          "spec_fingerprint": "9255f9f9de90d680d554c008f7d6adb5f33e5dfd2fab7df0c8cf4a071e6c7cc7",
+          "base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf",
+          "execution": "6c69d51b9b7b5ee28e73062bcc8f6c1073f4ccd119b4b61b9bbd95a232e373d2",
+          "deterministic_env": true,
+          "at": "2026-12-20T09:14:40+00:00",
+          "passed": false,
+          "failure": "Comando falló (1): ['/usr/bin/python', '-m', 'unittest', 'discover', '-s', 'tests']",
+          "log": "/tmp/microsdd-verificacion-r0z9p_wr.log"
+        },
+        {
+          "event": "corrección",
+          "at": "2026-12-20T09:14:45+00:00",
+          "reason": "Restaurar el argumento explícito run=False en la llamada al validador estático para preservar el contrato cubierto por test_ac12_note_and_check_unchanged_inside_claude_code.",
+          "base_attempt": 4,
+          "transient": false
+        },
+        {
+          "event": "verificación",
+          "fingerprint": "7c0598d9654e6b550bf7359264ded73ea86f82d1eb772aa063582573fc3b621a",
+          "spec_fingerprint": "9255f9f9de90d680d554c008f7d6adb5f33e5dfd2fab7df0c8cf4a071e6c7cc7",
+          "base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf",
+          "execution": "ee7d218014644e33fbb1c33c91fec606a2e4d10cf4f64ede0bbeeb1f7672e3c9",
+          "deterministic_env": true,
+          "at": "2026-12-20T09:16:03+00:00",
+          "passed": true,
+          "log": "/tmp/microsdd-verificacion-__rwk72t.log"
+        },
+        {
+          "at": "2026-12-20T09:26:12+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "event": "verificación",
+          "fingerprint": "d8795a790bc74123958523f1b5d636830f8327b05aec300970d26d083b24e17e",
+          "spec_fingerprint": "8c9d2a281765bfe10587edf1312ce89820489d6a64ba24680ac45bf9e1c79b7b",
+          "base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf",
+          "execution": "f8d5a93b6421c3b59328118cab1c0552ede952b5ed787e0b70bbc50845feb302",
+          "deterministic_env": true,
+          "at": "2026-12-20T09:28:22+00:00",
+          "passed": true,
+          "log": "/tmp/microsdd-verificacion-o36sunqf.log"
+        },
+        {
+          "at": "2026-12-20T09:29:07+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "Revisor independiente: AC-01 a AC-06 cubiertos. Confirmó T03a, las huellas de spec 8c9d2a281765 y candidato d8795a790bc7, el alcance RDD y cuatro sellos. Suite final con 639 pruebas, 4 omitidas y ningún fallo.",
+          "fingerprint": "d8795a790bc74123958523f1b5d636830f8327b05aec300970d26d083b24e17e",
+          "spec_fingerprint": "8c9d2a281765bfe10587edf1312ce89820489d6a64ba24680ac45bf9e1c79b7b",
+          "base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf",
+          "execution": "f8d5a93b6421c3b59328118cab1c0552ede952b5ed787e0b70bbc50845feb302",
+          "deterministic_env": true
+        },
+        {
+          "at": "2026-12-20T09:29:11+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "d8795a790bc74123958523f1b5d636830f8327b05aec300970d26d083b24e17e",
+        "spec_fingerprint": "8c9d2a281765bfe10587edf1312ce89820489d6a64ba24680ac45bf9e1c79b7b",
+        "base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf",
+        "execution": "f8d5a93b6421c3b59328118cab1c0552ede952b5ed787e0b70bbc50845feb302",
+        "deterministic_env": true,
+        "at": "2026-12-20T09:28:22+00:00",
+        "passed": true,
+        "log": "/tmp/microsdd-verificacion-o36sunqf.log"
+      },
+      "sealed_assertions": {
+        "tests/test_flow_handoff.py": 19,
+        "tests/test_lease_autonomo.py": 25,
+        "tests/test_phase1_performance.py": 52,
+        "tests/test_phase5_agnostic_harness.py": 87
+      },
+      "review_base": "476d17a480d15dd13abcc5f191f5a80fbc1a0bbf"
     }
   }
 }

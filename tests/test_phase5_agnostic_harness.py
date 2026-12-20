@@ -145,6 +145,16 @@ class PolicyAndHookParityTests(unittest.TestCase):
         self.assertEqual(payload['permissionDecision'], 'deny')
         self.assertIn('solo lectura', payload['permissionDecisionReason'])
 
+    def test_handoff_read_only_and_retry_reserved_to_leader(self):
+        handoff = 'python .microharness/sdd.py handoff demo'
+        retry = 'python .microharness/sdd.py retry demo --reason causa'
+        for role in ('lider', 'autor', 'implementador', 'revisor'):
+            for command, permitted in ((handoff, True), (retry, role == 'lider')):
+                with self.subTest(role=role, command=command):
+                    reason = policy.evaluate_tool_call({'role': role, 'action': 'shell',
+                                                        'command': command, 'cwd': str(self.root)})
+                    self.assertEqual(reason is None, permitted, reason)
+
     def test_pretool_supports_mock_patch_on_module(self):
         with mock.patch.object(hook, 'resolve_edit_rel', return_value=('src/app.py', None)):
             reason = hook.run({
@@ -297,6 +307,23 @@ class InstallerAdaptersTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = installer.install(REPO, repo, uv=FAKE_UV if uv is None else uv, home=self.home, **kwargs)
         return code, out.getvalue()
+
+    def test_generated_contract_preserves_manual_checks_and_git_authority(self):
+        rendered = installer.render_agents_microsdd().decode('utf-8')
+        for required in ('handoff <slug>', 'checkout actual', 'guard --role',
+                         'guard --diff --staged', 'commit-check', 'hook efectivo'):
+            with self.subTest(required=required):
+                self.assertIn(required, rendered)
+
+    def test_status_reports_only_effective_microsdd_hooks(self):
+        code, output = self._run_install(self.repo, adapters=['agents-md', 'git-hooks'])
+        self.assertEqual(code, 0, output)
+        hook_file = self.repo / '.microharness' / 'hooks' / 'pre-commit'
+        hook_file.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(installer.status(REPO, self.repo), 0)
+        self.assertIn('hook pre-commit: sin cobertura MicroSDD', out.getvalue())
+        self.assertIn('hook commit-msg: efectivo', out.getvalue())
 
     def test_agents_md_adapter_without_uv_and_clean_uninstall(self):
         (self.repo / 'AGENTS.md').write_text('# Reglas propias\n', encoding='utf-8')
