@@ -56,6 +56,15 @@
         "for_task": "ci-contexto",
         "for_phase": "spec",
         "used_at": "2026-12-16T04:10:25+00:00"
+      },
+      {
+        "at": "2026-12-20T08:36:09+00:00",
+        "fact": "El programador aprobó la especificación y el commit local al responder a la solicitud de aprobación de auditoria-flujo-microsdd.",
+        "evidence": "si",
+        "id": "n6",
+        "for_task": "auditoria-flujo-microsdd",
+        "for_phase": "spec",
+        "used_at": "2026-12-20T08:36:13+00:00"
       }
     ],
     "decisions": [],
@@ -506,6 +515,72 @@
       },
       "sealed_assertions": {
         "tests/test_ci_tests.py": 8
+      }
+    },
+    "auditoria-flujo-microsdd": {
+      "approvals": {
+        "spec": {
+          "by": "Programador",
+          "evidence": "@note:n6",
+          "at": "2026-12-20T08:36:13+00:00",
+          "fingerprint": "b677a0e1ae8ed78cf9533b5a29c72091a77668bee50fff3c6b88ac2fad9004fd"
+        },
+        "close": {
+          "by": "lider",
+          "evidence": "Check --run ejecutó 2 pruebas correctas y el revisor independiente aprobó el candidato; cierre bajo el lease de la spec.",
+          "at": "2026-12-20T08:36:44+00:00"
+        }
+      },
+      "witness": {
+        "path": "spec/auditoria-flujo-microsdd/testigo.md",
+        "sha256": "e299baa80c18427f373255f3e23222943c981dac411601c5f37b02e224deedf8",
+        "at": "2026-12-20T08:36:44+00:00"
+      },
+      "sealed_tests": {},
+      "review": "APROBADO",
+      "review_fingerprint": "da2f40271ccf6913225dea20634fc30935e989ed6c4506a0813c841f00279917",
+      "iterations": 1,
+      "odd_retries": 0,
+      "receipt": {
+        "at": "2026-12-20T08:36:13+00:00",
+        "allowed_paths": [
+          "assets/plan-mejoras-flujo-microsdd.md"
+        ],
+        "files": {},
+        "digest": "955ed8320c60be15e78851666d70fc4783759fb32239cc06611cd3223ec5a03a"
+      },
+      "events": [
+        {
+          "at": "2026-12-20T08:32:41+00:00",
+          "event": "creada"
+        },
+        {
+          "at": "2026-12-20T08:36:13+00:00",
+          "event": "aprobación_spec",
+          "by": "Programador"
+        },
+        {
+          "at": "2026-12-20T08:36:14+00:00",
+          "event": "verificación",
+          "fingerprint": "da2f40271ccf6913225dea20634fc30935e989ed6c4506a0813c841f00279917"
+        },
+        {
+          "at": "2026-12-20T08:36:44+00:00",
+          "event": "revisión",
+          "verdict": "APROBADO",
+          "evidence": "Revisor independiente APROBADO: AC-01 comprobado, 29 referencias locales válidas, spec sin deriva y recibo de verificación vigente; AC-02 alcance documental confirmado."
+        },
+        {
+          "at": "2026-12-20T08:36:44+00:00",
+          "event": "aprobación_close",
+          "by": "lider",
+          "verification_reused": true
+        }
+      ],
+      "verification": {
+        "fingerprint": "da2f40271ccf6913225dea20634fc30935e989ed6c4506a0813c841f00279917",
+        "at": "2026-12-20T08:36:14+00:00",
+        "deterministic_env": true
       }
     }
   }
