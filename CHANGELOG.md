@@ -4,16 +4,21 @@ Formato y reglas: `assets/proceso-versionado.md` (R-04). Entradas derivadas de l
 
 ## Sin publicar
 
-### Cambiado
-- La suite de Windows se reparte por módulos. CI controla tiempos y crecimiento
-  del contexto y cancela ejecuciones obsoletas del mismo PR. Dependabot revisa
-  acciones y uv. La skill de MicroSDD coordina el uso de evidencia compartida.
-
-### Corregido
-- El benchmark manual omite el trabajo de pago cuando no quedan pendientes, limita el uso de la clave y comprueba el avance y los errores del proceso.
+## [1.10.0] - 2026-12-20
 
 ### Añadido
-- Guía breve y skill local de Codex para colaborar en MicroSDD.
+- `sdd handoff <slug>` y `/sdd retomar <slug>` muestran el siguiente paso de una tarea, sus restricciones, el checkout aprobado y la evidencia disponible.
+- `sdd retry <slug>` registra las pasadas de corrección después de fallos de verificación o rechazos de revisión, con un presupuesto compartido.
+- Guía breve y skill local para colaborar en MicroSDD con Codex. La skill permite reutilizar evidencia compartida con CodeConductor.
+
+### Corregido
+- El líder ejecuta la verificación final con `check --run --compact`. La revisión independiente coteja el recibo con el diff y los criterios de aceptación. Se reutiliza el último resultado verde mientras coincidan la spec, el candidato y el entorno efectivo y el recibo siga vigente.
+- El benchmark manual omite el trabajo de pago cuando no quedan pendientes, limita el uso de la clave y comprueba el avance y los errores del proceso.
+
+### Otros
+- El flujo usa el checkout indicado o el actual. El cierre y las operaciones Git siguen las autorizaciones registradas para la tarea.
+- Se actualizaron las acciones de CI para Node.js 24. La suite de Windows se reparte por módulos. CI controla tiempos y crecimiento del contexto y cancela ejecuciones obsoletas del mismo PR. Dependabot revisa acciones y uv.
+- Se documentó la auditoría del flujo y su plan de mejoras en `assets/plan-mejoras-flujo-microsdd.md`.
 
 ## [1.9.0] - 2026-12-11
 

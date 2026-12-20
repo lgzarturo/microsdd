@@ -10,8 +10,8 @@ Se basa en Semantic Versioning 2.0.0 (https://semver.org/lang/es/) y en Conventi
 
 ## Estado actual
 
-- Versión en el árbol de trabajo y release: `1.9.0` (`.microharness/sdd.py`, `.microharness/metrics.py` y `pyproject.toml`), con `CHANGELOG.md` actualizado para `[1.9.0] - 2026-12-11` y tag anotado `v1.9.0` sobre `main`.
-- Capacidades integradas en `1.9.0`: motor de rendimiento (`runtime_meta.py`, `_GitSnapshot`, `stat_cache`, reutilización de verificación al cierre con `verification_ttl_s`/`reverify_on_close`), compuerta clarificadora (`open_questions` + marcadores) y `deterministic_env`, validación multi-stack (`validation.py`, `validation.checks`, `diff_hygiene`), detección de stack/estilo y generación no invasiva de linters (`project_detect.py`, `sdd.py detect`, `sdd.py lint init`), y arnés agnóstico al agente (`.microharness/policy.py`, `sdd.py guard`, `--adapter claude-code|agents-md|git-hooks|all`).
+- Versión en el árbol de trabajo `1.10.0` (`.microharness/sdd.py`, `.microharness/metrics.py` y `pyproject.toml`), con notas en la sección `[1.10.0] - 2026-12-20` de `CHANGELOG.md`.
+- `1.10.0` incorpora `handoff` para retomar tareas, `retry` para registrar correcciones y la salida compacta de `check --run`. El líder genera un recibo que la revisión independiente coteja con el candidato y los criterios de aceptación. El cierre reutiliza el recibo cuando la spec, el candidato, el entorno y la vigencia lo permiten.
 
 
 ## API pública
