@@ -110,6 +110,11 @@
         "for_task": "ci-fixture-handoff",
         "for_phase": "spec",
         "used_at": "2026-12-20T10:03:32+00:00"
+      },
+      {
+        "at": "2026-12-20T10:15:07+00:00",
+        "fact": "Release 1.10.0 publicado: tag v1.10.0 sobre 3c17bc2; https://github.com/lgzarturo/microsdd/releases/tag/v1.10.0",
+        "evidence": "gh release create v1.10.0 ejecutado 2026-12-20; CI ubuntu+windows verde en 3c17bc2 (run 50611787553)"
       }
     ],
     "decisions": [],
